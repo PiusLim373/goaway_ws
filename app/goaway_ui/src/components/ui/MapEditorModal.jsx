@@ -8,7 +8,7 @@ import {
 } from '../../lib/raster'
 import { todayPrefix } from '../../lib/dates'
 
-// Copied from tmms (3D source / POI fields dropped). A slam_toolbox map always has junk in it
+// A slam_toolbox map always has junk in it
 // — someone who walked through the scan, glass, specks from turning — and nav2 plans around or
 // into every one. This is where that gets fixed.
 //

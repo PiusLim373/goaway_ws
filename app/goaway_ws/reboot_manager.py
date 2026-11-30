@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host-side REST service for restarting the goaway stack from the dashboard.
 
-Ported from tmms_ws's reboot_manager.py. Runs on the robot's host OS (not inside goaway_run)
+Runs on the robot's host OS (not inside goaway_run)
 under supervisor as [program:goaway_reboot_manager], because `supervisorctl` and `docker` are
 host operations the containerised UI backend can't do. Targets, cheapest first:
 
@@ -20,7 +20,7 @@ host operations the containerised UI backend can't do. Targets, cheapest first:
 
 Only goaway_ws needs sudo; the others are `docker exec` alone.
 
-Same API as tmms: GET /health, GET /status, POST /reboot/<target> -> 202, then poll /status for
+API: GET /health, GET /status, POST /reboot/<target> -> 202, then poll /status for
 the outcome; one job at a time. Binds loopback only: the UI backend proxies /api/system/* here,
 and the sudo path stays off the network.
 """
@@ -53,7 +53,7 @@ CONTAINER_ENV = 'source /home/htxgrrt/.htxgrrt/app/goaway_ws/custom.env >/dev/nu
 SAFE_HTX_STATES = ('Off', 'Damping')
 
 # pkill -f patterns on the installed executable paths, never a bare node name: a loose
-# pattern can match the `ros2 launch` parent and take the whole stack down (see tmms).
+# pattern can match the `ros2 launch` parent and take the whole stack down.
 ROSBRIDGE_PATTERN = 'lib/rosbridge_server/rosbridge_websocket'
 ROSAPI_PATTERN = 'lib/rosapi/rosapi_node'
 FASTLIO_PATTERN = 'lib/fast_lio/fastlio_mapping'

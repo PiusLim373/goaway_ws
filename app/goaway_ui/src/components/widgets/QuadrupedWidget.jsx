@@ -130,7 +130,7 @@ const JOY_HINTS = { up: '↑', down: '↓', left: '←', right: '→' }
 const LEGS = ['FR', 'FL', 'RR', 'RL']
 const JOINTS = ['Hip', 'Thigh', 'Calf']
 
-// Placeholder thresholds (tmms's) — tune once the Go2's joint motor limits are known.
+// Placeholder thresholds — tune once the Go2's joint motor limits are known.
 function jointTempColor(c) {
   if (c < 50) return '#22C55E'
   if (c < 70) return '#F59E0B'

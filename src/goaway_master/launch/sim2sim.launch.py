@@ -93,7 +93,7 @@ def generate_launch_description():
             get_package_share_directory('goaway_master'), 'launch', 'bringup.launch.py')),
         condition=IfCondition(LaunchConfiguration('nav2')))
 
-    # Navigation on saved maps (tmms), with nav2.
+    # Navigation on saved maps, with nav2.
     # localization_manager: /map_load, /relocalize, Lichtblick's /lichtblick_initialpose
     localization_manager = Node(
         package='localization_manager',

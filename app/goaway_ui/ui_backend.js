@@ -63,7 +63,7 @@ app.post('/api/system/reboot/:target', (req, res) => {
 })
 
 // ---------------------------------------------------------------------------
-// 2D maps, tmms's /api/maps2d (the C2 reads the same routes and store)
+// 2D maps, /api/maps2d (the C2 reads the same routes and store)
 //
 //   <MAPS_DIR>/png/<name>.png + .yaml    what map_server / AMCL / C2 load; the editor writes here
 //   <MAPS_DIR>/slam/<name>.*             mapping_manager's untouched copy + slam_toolbox pose graph
@@ -80,7 +80,7 @@ const MAP_NAME_RE = /^[A-Za-z0-9_]+$/
 const SLAM_EXTS = ['png', 'yaml', 'posegraph', 'data']
 
 // map_server: occ = (255 - pixel) / 255, so 0 -> occupied, 205 -> unknown, 255 -> free.
-// free_thresh 0.15 rather than 0.196 so 205 is not a float-rounding call (as tmms).
+// free_thresh 0.15 rather than 0.196 so 205 is not a float-rounding call.
 const MAP_FREE_THRESH = 0.15
 const MAP_OCCUPIED_THRESH = 0.65
 

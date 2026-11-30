@@ -28,7 +28,7 @@
 namespace goaway_quadruped_controller
 {
 
-// The Go2's ROS front end (after tmms's quadruped_controller):
+// The Go2's ROS front end:
 //   - cmd_vel mux: UI (direct, or checked by nav2's assisted_teleop) while paused, nav while
 //     unpaused -> /consolidated_quadruped_cmd_vel (goaway_locomotion_node reads it) and, in
 //     Unitree mode, sport Move
@@ -55,7 +55,7 @@ private:
   void lowStateCallback(const unitree_go::msg::LowState::SharedPtr msg);
   void sportStateCallback(const unitree_go::msg::SportModeState::SharedPtr msg);
   void htxStateCallback(const std_msgs::msg::String::SharedPtr msg);
-  // Navigation mirrors, as tmms
+  // Navigation mirrors
   void yasminStateCallback(const std_msgs::msg::String::SharedPtr msg);
   void localizationStatusCallback(const std_msgs::msg::String::SharedPtr msg);
   void currentMapCallback(const std_msgs::msg::String::SharedPtr msg);
@@ -120,7 +120,7 @@ private:
   bool paused_{true};   // starts paused: the UI drives, unpause hands the robot to nav
   rclcpp::Time not_drivable_since_{0, 0, RCL_ROS_TIME};   // unpaused, nav can't drive
   bool not_drivable_{false};
-  // Mirrored for quadruped_main_status (tmms). navigation_state = paused ? PAUSED : this.
+  // Mirrored for quadruped_main_status. navigation_state = paused ? PAUSED : this.
   std::string yasmin_state_{Status::UNLOCALIZED};
   std::string localization_status_{Status::NOT_STARTED};
   std::string current_map_;

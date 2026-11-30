@@ -1,4 +1,4 @@
-// The navplan tester's own ROS calls (from tmms), built on rosbridge.js's public surface.
+// The navplan tester's own ROS calls, built on rosbridge.js's public surface.
 import { Topic } from 'roslib'
 import { ros, callRosService } from '../../services/rosbridge'
 import { decodeLaserScanCdr } from '../../lib/rosCdr'

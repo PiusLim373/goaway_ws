@@ -1,6 +1,6 @@
 """nav2 for the Go2: the component container, then both halves.
 
-Ported from tmms_master. Replaces nav2_bringup's bringup_launch.py, which always loads its own
+Replaces nav2_bringup's bringup_launch.py, which always loads its own
 localization/navigation launches from nav2_bringup's share directory.
 
     localization.launch.py  -- map_server, amcl, lifecycle_manager_localization

@@ -38,7 +38,7 @@ def generate_launch_description():
         output='screen')
 
     return LaunchDescription([
-        # tmms's map store: png/ (2D maps), slam/ (pose graphs)
+        # Map store: png/ (2D maps), slam/ (pose graphs)
         DeclareLaunchArgument('maps_dir', default_value='~/.htxgrrt/maps'),
         slam_toolbox,
         mapping_manager,

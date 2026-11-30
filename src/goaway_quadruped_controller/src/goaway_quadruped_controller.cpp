@@ -32,11 +32,11 @@ constexpr int32_t kNoAnswer = -1;
 constexpr uint32_t kSportCodeDamping = 1001;
 constexpr uint32_t kSportCodeLieDown = 2006;
 
-constexpr double kUiTimeout = 1.0;        // s, as tmms
-constexpr double kNavTimeout = 0.3;       // s, as tmms
+constexpr double kUiTimeout = 1.0;        // s
+constexpr double kNavTimeout = 0.3;       // s
 // assisted_teleop publishes every cycle (10 Hz); its repeated zeros are dropped, so it goes
 // stale like nav's stream.
-constexpr double kTeleopTimeout = 0.3;    // s, as tmms
+constexpr double kTeleopTimeout = 0.3;    // s
 constexpr double kTeleopGoalSilence = 3.0;   // s without feedback: the goal is gone
 constexpr double kSportStateTimeout = 1.0;
 constexpr double kHtxStateTimeout = 3.0;  // its state topic has a 1 s heartbeat
@@ -175,7 +175,7 @@ QuadrupedController::QuadrupedController(const rclcpp::NodeOptions & options)
     "/goaway_locomotion/state", rclcpp::SensorDataQoS(),
     std::bind(&QuadrupedController::htxStateCallback, this, std::placeholders::_1));
 
-  // Navigation mirrors for quadruped_main_status, as tmms. These are latched: a transient
+  // Navigation mirrors for quadruped_main_status. These are latched: a transient
   // local subscription still gets the value published before this node started.
   const auto latched = rclcpp::QoS(1).transient_local().reliable();
   yasmin_state_sub_ = create_subscription<std_msgs::msg::String>(
@@ -498,7 +498,7 @@ void QuadrupedController::autoPause(const std::string & reason)
     staleAllInputsLocked();
   }
   publishStop();
-  // The nav goal stays (as a pause in tmms): the progress checker holds it, CANCEL ends it.
+  // The nav goal stays (as on a pause): the progress checker holds it, CANCEL ends it.
   RCLCPP_WARN(get_logger(), "Auto-paused: %s. The UI drives again", reason.c_str());
 }
 
@@ -532,7 +532,7 @@ void QuadrupedController::moveTimerCallback()
   {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto t = now();
-    // Hard switch as in tmms: paused -> UI only (direct, or the safety teleop after
+    // Hard switch: paused -> UI only (direct, or the safety teleop after
     // assisted_teleop; the UI drives one at a time), unpaused -> nav only. Nothing moves the
     // robot during a locomotion switch.
     const bool ui_fresh = paused_ && (t - last_ui_time_).seconds() < kUiTimeout;
@@ -592,7 +592,7 @@ void QuadrupedController::mainStatusTimerCallback()
     status.pose = pose_;
     status.battery_percentage = battery_soc_;
     status.is_paused = paused_ || !auto_pause.empty();
-    // PAUSED overlays the state machine's state, as tmms
+    // PAUSED overlays the state machine's state
     status.navigation_state = status.is_paused ? Status::PAUSED : yasmin_state_;
     status.localization_status = localization_status_;
     status.current_map = current_map_;
@@ -923,8 +923,7 @@ void QuadrupedController::quadrupedPauseCallback(
   const std_srvs::srv::SetBool::Request::SharedPtr req,
   std_srvs::srv::SetBool::Response::SharedPtr res)
 {
-  // Unpause hands an already walking robot to nav; nothing moves it by itself (the B2's
-  // balance_stand in tmms leaves a body pose the Go2 doesn't have).
+  // Unpause hands an already walking robot to nav; nothing moves it by itself.
   const auto mode = req->data ? std::string() : robotMode();
   {
     std::lock_guard<std::mutex> lock(mutex_);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Navigation state machine for the goaway Go2 (ported from tmms_yasmin).
+"""Navigation state machine for the goaway Go2.
 
 localization_manager decides whether the robot knows where it is, nav2 can drive it, and
 quadruped_controller arbitrates velocity -- this node is what sequences them, and the single
@@ -22,9 +22,8 @@ answer to "what is the robot allowed to do right now".
 
    /system_error non-empty, from ANY of those states --> ERROR --(it goes empty)--> IDLE
 
-ERROR is the sensor-fault path: whatever publishes a non-empty /system_error (tmms's
-error_monitoring; nothing in goaway yet) cancels any active goal and refuses new ones until
-the flag clears. Unlike localization_lost it clears itself, so the normal case needs no
+ERROR is the sensor-fault path: whatever publishes a non-empty /system_error (nothing in
+goaway yet) cancels any active goal and refuses new ones until the flag clears. Unlike localization_lost it clears itself, so the normal case needs no
 operator action. UNLOCALIZED is exempt -- ERROR exits to IDLE, which is only safe past the
 localization gate.
 

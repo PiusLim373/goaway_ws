@@ -11,8 +11,8 @@ only once the attempt has converged or failed. /map_load followed by a pose on t
 tab; its outcome is only visible on localization_status. Both share the same steps, and only
 one map load or localization attempt runs at a time.
 
-goaway: ported from tmms without the 3D cloud load (2D maps only), and refused while a
-mapping session runs (slam_toolbox owns map -> odom then, and AMCL's TF is off).
+2D maps only (no 3D cloud load). Refused while a mapping session runs
+(slam_toolbox owns map -> odom then, and AMCL's TF is off).
 
 This node owns exactly one piece of published truth -- `localization_status` -- which the UI
 renders directly and quadruped_controller mirrors into QuadrupedMainStatus.

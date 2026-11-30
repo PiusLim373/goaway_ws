@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Mapping sessions with slam_toolbox (2D: /utlidar/scan + the leg odometry), after tmms's
-mapping_manager (which drove FAST-LIO).
+"""Mapping sessions with slam_toolbox (2D: /utlidar/scan + the leg odometry).
 
     ros2 service call /mapping_manager/start_mapping htxgrrt_msgs/srv/StringTrigger "{data: my_map}"
     ros2 service call /mapping_manager/stop_mapping std_srvs/srv/Trigger
@@ -10,9 +9,9 @@ activates it; stop_mapping saves the map, then deactivates and cleans it up, so 
 starts from an empty mapper. Its live map is on /mapping/map, so map_server's /map, AMCL and the
 global costmap keep the map they had.
 
-THE MAP STORE (tmms's layout, so tmms tools and the C2 can read it)
+THE MAP STORE (the layout the C2 reads)
 
-    <maps_dir>/png/<name>.png + .yaml        2D grid for map_server / AMCL / C2 (trinary, tmms greys)
+    <maps_dir>/png/<name>.png + .yaml        2D grid for map_server / AMCL / C2 (trinary greys)
     <maps_dir>/slam/<name>.posegraph + .data slam_toolbox's pose graph, to extend or regenerate
                                              the map later (its grid is only free/occupied/unknown)
     <maps_dir>/slam/<name>.png + .yaml       the map as slam_toolbox made it (the UI's editor
@@ -55,10 +54,10 @@ from slam_toolbox.srv import Pause, SerializePoseGraph
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
-# Same rule as tmms (UI, ui_backend.js, mapping_manager): also the path-traversal defence.
+# Same rule in the UI, ui_backend.js and here: also the path-traversal defence.
 MAP_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
 
-# tmms's greys and thresholds (ui_backend.js): map_server reads occ = (255 - pixel) / 255.
+# Greys and thresholds as ui_backend.js: map_server reads occ = (255 - pixel) / 255.
 PX_OCCUPIED, PX_UNKNOWN, PX_FREE = 0, 205, 255
 OCCUPIED_THRESH, FREE_THRESH = 0.65, 0.15
 
@@ -265,7 +264,7 @@ class MappingManagerNode(Node):
     # -- map files -------------------------------------------------------------
 
     def _write_map(self, grid, name):
-        """png/<name>.png + yaml in tmms's format, and the same pair in slam/ (the untouched
+        """png/<name>.png + yaml (the C2 format), and the same pair in slam/ (the untouched
         copy; the UI's editor only rewrites png/). Returns the png path."""
         w, h = grid.info.width, grid.info.height
         data = np.asarray(grid.data, dtype=np.int16).reshape(h, w)

@@ -10,7 +10,7 @@ import { WarningModal } from '../ui/WarningModal'
 // mapping_manager's state (JSON, latched, 1 Hz): state idle | starting | mapping | saving,
 // map_name, started_at, scans_paused, map_size [w, h] m, last_saved, message.
 const STATUS_TOPIC = '/mapping_manager/status'
-// Same rule as mapping_manager and tmms: letters, digits, _
+// Same rule as mapping_manager: letters, digits, _
 const NAME_RE = /^[A-Za-z0-9_]+$/
 const PNG_DIR = '~/.htxgrrt/maps/png/'
 
@@ -37,7 +37,7 @@ async function api(url, init) {
   throw new Error(body.error || `HTTP ${r.status}`)
 }
 
-// As tmms's 3D map section: the session on top (＋ NEW MAP -> name + START -> mapping +
+// The session on top (＋ NEW MAP -> name + START -> mapping +
 // ✎ EDIT & SAVE), the maps in the system below it, always shown (edit, download, delete,
 // upload). blocked: navigation owns the robot (unpaused); mapping_manager refuses then.
 export function MappingWidget({ blocked }) {
@@ -283,7 +283,7 @@ export function MappingWidget({ blocked }) {
                 value={name}
                 autoFocus
                 onChange={(e) => setName(e.target.value.trim())}
-                // Caret after the date seed while it is untouched (tmms)
+                // Caret after the date seed while it is untouched
                 onFocus={(e) => {
                   if (e.target.value === todayPrefix()) {
                     const end = e.target.value.length

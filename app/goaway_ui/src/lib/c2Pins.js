@@ -141,7 +141,7 @@ export function carryAcross(from, stops, turnOf = rotationTurn(), frameOf = () =
   return { map: best.b.map, x: best.b.x + dx * c - dy * s, y: best.b.y + dx * s + dy * c, yaw: from.yaw + turn }
 }
 
-// Planned stops (each carrying its map) as tmms_msgs/Waypoint. Two switches in a row on
+// Planned stops (each carrying its map) as htxgrrt_msgs/Waypoint. Two switches in a row on
 // different maps are a pair crossing over: they become one map_switch waypoint, the second
 // giving new_map_name / new_map_pose. A switch the route only passes by goes as simple.
 // The relocalize heading on the new map is worked out from the switch the robot stops at, so a

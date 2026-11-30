@@ -22,12 +22,12 @@ export default function App() {
 
   const { connected } = useRos()
   const { heldKeys }  = useKeyboard()
-  // Not persisted, as tmms: a reload opens the dashboard. ?page=mapping opens that page (the
+  // Not persisted: a reload opens the dashboard. ?page=mapping opens that page (the
   // navplan tester's footer links back here).
   const [page, setPage] = useState(() => (
     new URLSearchParams(window.location.search).get('page') === 'mapping' ? 'mapping' : 'dashboard'))
 
-  // Lichtblick's share of the width. Not persisted — same as tmms's page splits.
+  // Lichtblick's share of the width. Not persisted.
   const mainRef = useRef(null)
   const [lichtblickPct, setLichtblickPct] = useState(0.6)
 

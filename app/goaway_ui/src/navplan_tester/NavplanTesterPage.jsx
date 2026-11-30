@@ -323,7 +323,7 @@ export function NavplanTesterPage() {
 
   // -- layout --------------------------------------------------------------
   // Not persisted. The sidebar starts closed, leaving the map the whole width. When open, it
-  // holds WAYPOINTS (tmms also has POINTS OF INTEREST; goaway maps have none).
+  // holds WAYPOINTS (goaway maps have no POIs).
   const pageRef = useRef(null)
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [sidebarW, setSidebarW] = useState(400)

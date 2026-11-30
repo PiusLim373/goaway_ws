@@ -1,6 +1,6 @@
 # goaway_ui
 
-Dashboard for the goaway Go2 stack. Same design as tmms_ui: React + Vite + Tailwind, talking
+Dashboard for the goaway Go2 stack: React + Vite + Tailwind, talking
 to ROS through rosbridge (`ws://<page host>:9090`, started by `goaway_master operation.launch.py`).
 
 Dashboard: Lichtblick on the left (60%, drag the divider), quadruped control on the right.
@@ -40,23 +40,23 @@ Everything goes through `goaway_quadruped_controller`:
 ## Mapping page (footer `🗺️ Mapping`)
 
 Lichtblick with the live map (`mapping_layout.json`) | the MAPPING card above the quadruped
-widget (drag the bar between them). The map store is tmms's, `~/.htxgrrt/maps` (C2 reads `png/`).
-- **Session (top, as tmms's 3D maps):** `＋ NEW MAP` opens the name box (today's `YYMMDD_`) and
+widget (drag the bar between them). The map store is `~/.htxgrrt/maps` (C2 reads `png/`).
+- **Session (top):** `＋ NEW MAP` opens the name box (today's `YYMMDD_`) and
   `● START`; while mapping, `✎ EDIT & SAVE` (`/mapping_manager/start_mapping` / `stop_mapping`).
   Stopping saves `png/<name>.png` + yaml (and an untouched copy + the pose graph in `slam/`), then
   opens the map editor on it.
 - **Maps (always shown):** every `png/` map with ✎ Edit, ⬇ Download (zip of the pair), ✕ Delete
   (also its `slam/` files), and ⬆ Upload of a `.png` + `.yaml` pair.
-- **Map editor** (from tmms): pencil, eraser, line, rect, circle, crop, undo; Save overwrites
+- **Map editor:** pencil, eraser, line, rect, circle, crop, undo; Save overwrites
   `png/<name>`, Save as writes a new name.
 
-ui_backend serves the files (`/api/maps2d`, tmms's routes), `GOAWAY_MAPS_DIR` (default
+ui_backend serves the files (`/api/maps2d`), `GOAWAY_MAPS_DIR` (default
 `~/.htxgrrt/maps`); the goaway_ui compose mounts the store read-write. Without the mount every
 map route answers 503 "map store … not found (not mounted?)" and the card shows it.
 
 ## Navplan tester (`/navplan_tester`, footer `🧭 Navplan`)
 
-tmms's standalone page (its own Vite entry, `navplan_tester.html`), without POIs and 3D maps. The
+A standalone page (its own Vite entry, `navplan_tester.html`), 2D maps only, no POIs. The
 map canvas shows a `png/` map with the live `/utlidar/scan` and the robot (AMCL pose).
 - **Map + RELOCALIZE:** pick a map, place the pose pin, drag its heading ring, then Send pose:
   `/relocalize` (localization_manager) loads the map if needed and converges AMCL.

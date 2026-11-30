@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
-// Cheapest first, as in tmms. Every target here must also exist in ui_backend.js's
+// Cheapest first. Every target here must also exist in ui_backend.js's
 // REBOOT_TARGETS and reboot_manager.py's TARGETS.
 const REBOOT_ITEMS = [
   {

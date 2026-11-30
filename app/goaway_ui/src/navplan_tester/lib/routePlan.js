@@ -6,7 +6,7 @@
 // carries, with the second row as its new_map_name / new_map_pose.
 import { yawToQuaternion } from './quat'
 
-// No POIs on goaway (tmms adds them from a map.yaml)
+// No POIs on goaway
 export const TYPES = ['simple', 'home', 'map_switch']
 export const TYPE_LABEL = {
   simple: 'Simple', home: 'Home', map_switch: 'Map switch',

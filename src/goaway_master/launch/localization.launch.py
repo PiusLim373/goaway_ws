@@ -1,6 +1,6 @@
 """Localization half of nav2 for the Go2: map_server + amcl.
 
-Ported from tmms_master (a fork of nav2_bringup's localization_launch.py, Jazzy): no namespace,
+A fork of nav2_bringup's localization_launch.py (Jazzy): no namespace,
 use_sim_time pinned False, one map_server.
 
 `map` defaults to config/startup_map.yaml, a blank throwaway map. AMCL only broadcasts

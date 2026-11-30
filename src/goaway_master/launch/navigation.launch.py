@@ -1,6 +1,6 @@
 """Navigation half of nav2 for the Go2.
 
-Ported from tmms_master (a fork of nav2_bringup's navigation_launch.py, Jazzy): no namespace,
+A fork of nav2_bringup's navigation_launch.py (Jazzy): no namespace,
 ParameterFile instead of RewrittenYaml, use_sim_time pinned False. All ten servers are kept.
 
 Velocity chain (the cmd_vel_nav remaps below):

@@ -18,7 +18,7 @@ find_package(htxgrrt_msgs REQUIRED)
 find_package(rclcpp_action REQUIRED)
 find_package(nav2_msgs REQUIRED)
 
-# include/ also holds a vendored nlohmann/json (header-only, copied from tmms)
+# include/ also holds a vendored nlohmann/json (header-only)
 add_executable(goaway_quadruped_controller_node
   src/goaway_quadruped_controller_node.cpp
   src/goaway_quadruped_controller.cpp

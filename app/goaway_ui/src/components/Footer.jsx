@@ -3,11 +3,11 @@ import { callService } from '../services/rosbridge'
 const PAGES = [
   { page: 'dashboard', label: '◂ Dashboard' },
   { page: 'mapping', label: '🗺️ Mapping' },
-  // Its own page (as tmms's, a second Vite entry), so a link rather than App's routing
+  // Its own page (a second Vite entry), so a link rather than App's routing
   { page: 'navplan', label: '🧭 Navplan', href: '/navplan_tester' },
 ]
 
-// Left: page nav (as tmms). Centre: ESTOP. Right: a spacer, so ESTOP stays centred.
+// Left: page nav. Centre: ESTOP. Right: a spacer, so ESTOP stays centred.
 export function Footer({ page, onNavigate }) {
   // damp: Unitree's Damp, or HTX's Damping, whichever locomotion is active
   function handleEstop() {
