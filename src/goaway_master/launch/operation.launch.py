@@ -143,9 +143,10 @@ def generate_launch_description():
         launch_arguments={'maps_dir': LaunchConfiguration('maps_dir')}.items(),
         condition=IfCondition(LaunchConfiguration('slam_mapping')))
 
+    # Arguments first: a Node reads its LaunchConfigurations when it runs, in list order
     return LaunchDescription([
-        log_dir, fastlio_mapping, height_map_arg, odom_source_arg, rosbridge, robot_state_publisher,
-        quadruped_controller, locomotion, fastlio, odometry, height_map, lidar_self_filter,
-        cloud_accumulator, nav2_arg, nav2,
-        localization_manager, goaway_yasmin, navplan_processor,
-        mapping_arg, maps_dir_arg, mapping])
+        log_dir, fastlio_mapping, height_map_arg, odom_source_arg, nav2_arg, mapping_arg,
+        maps_dir_arg,
+        rosbridge, robot_state_publisher, quadruped_controller, locomotion, fastlio, odometry,
+        height_map, lidar_self_filter, cloud_accumulator, nav2,
+        localization_manager, goaway_yasmin, navplan_processor, mapping])
