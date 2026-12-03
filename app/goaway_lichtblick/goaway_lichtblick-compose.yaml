@@ -1,6 +1,6 @@
 services:
   goaway_lichtblick:
-    image: lichtblick:1.30.0-arm64
+    image: ghcr.io/piuslim373/lichtblick:1.30.0-arm64
     container_name: goaway_lichtblick
     network_mode: host
     # The image's default is `caddy file-server --listen :8080`; the Caddyfile adds templating

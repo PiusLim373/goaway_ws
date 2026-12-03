@@ -7,6 +7,7 @@ COPY app/goaway_ui/ ./
 RUN npm run build
 
 FROM node:22-slim
+LABEL org.opencontainers.image.source=https://github.com/PiusLim373/goaway_ws
 
 ENV NODE_ENV=production
 WORKDIR /app

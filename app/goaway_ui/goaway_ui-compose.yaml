@@ -1,6 +1,6 @@
 services:
   goaway_ui:
-    image: goaway_ui_image:0.1.1
+    image: ghcr.io/piuslim373/goaway_ui_image:0.1.2
     container_name: goaway_ui
     # Same host networking as goaway_run so it can reach rosbridge (e.g. ws://localhost:9090)
     network_mode: host

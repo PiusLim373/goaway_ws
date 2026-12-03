@@ -1,6 +1,6 @@
 services:
   goaway_run:
-    image: goaway_image:0.1.1
+    image: ghcr.io/piuslim373/goaway_image:0.1.2
     container_name: goaway_run
     entrypoint: ["/home/htxgrrt/.htxgrrt/app/goaway_ws/goaway_ws_entrypoint.sh"]
     # Enable all port forwarding
