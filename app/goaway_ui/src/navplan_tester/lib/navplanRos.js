@@ -14,7 +14,7 @@ const RELOCALIZE_TIMEOUT_SEC = 60
 const NAVPLAN_TIMEOUT_SEC = 20
 
 /**
- * Load `mapName` on the robot if it isn't already, seed AMCL at the pose, and answer once it
+ * Load map `mapName` (a map_id) on the robot if it isn't already, seed AMCL at the pose, and answer once it
  * has converged or failed -- the reply is the outcome, not just an acknowledgement.
  *
  * Covariance is left at zeros on purpose: localization_manager substitutes its own
@@ -26,7 +26,7 @@ export function relocalize({ mapName, x, y, yaw }, onResult, onError) {
     '/relocalize',
     'htxgrrt_msgs/srv/RelocalizeTrigger',
     {
-      map_name: mapName,
+      map_id: mapName,
       initial_pose: {
         header: { frame_id: MAP_FRAME },
         pose: {

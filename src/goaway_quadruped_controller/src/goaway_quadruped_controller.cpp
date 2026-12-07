@@ -11,7 +11,7 @@ namespace goaway_quadruped_controller
 
 namespace
 {
-using Status = htxgrrt_msgs::msg::QuadrupedMainStatus;
+using Status = htxgrrt_msgs::msg::RobotMainStatus;
 
 // Unitree sport service (Go2)
 constexpr int32_t kSportDamp = 1001;
@@ -138,6 +138,11 @@ QuadrupedController::QuadrupedController(const rclcpp::NodeOptions & options)
 {
   // Unitree's own locomotion, selected when switching back from HTX.
   unitree_mode_ = declare_parameter<std::string>("unitree_mode", "mcf");
+  // Fixed for this stack; robot_id comes from bootup.env (ROBOT_ID) through the launch.
+  robot_info_.robot_id = declare_parameter<std::string>("robot_id", "go2_01");
+  robot_info_.type = htxgrrt_msgs::msg::RobotInfo::QUADRUPED;
+  robot_info_.make = htxgrrt_msgs::msg::RobotInfo::UNITREE_ROBOTICS;
+  robot_info_.model = htxgrrt_msgs::msg::RobotInfo::GO2;
   const auto lowstate_topic = declare_parameter<std::string>("lowstate_topic", "/lf/lowstate");
   const auto sportstate_topic =
     declare_parameter<std::string>("sportstate_topic", "/lf/sportmodestate");
@@ -175,7 +180,7 @@ QuadrupedController::QuadrupedController(const rclcpp::NodeOptions & options)
     "/goaway_locomotion/state", rclcpp::SensorDataQoS(),
     std::bind(&QuadrupedController::htxStateCallback, this, std::placeholders::_1));
 
-  // Navigation mirrors for quadruped_main_status. These are latched: a transient
+  // Navigation mirrors for robot_main_status. These are latched: a transient
   // local subscription still gets the value published before this node started.
   const auto latched = rclcpp::QoS(1).transient_local().reliable();
   yasmin_state_sub_ = create_subscription<std_msgs::msg::String>(
@@ -198,12 +203,32 @@ QuadrupedController::QuadrupedController(const rclcpp::NodeOptions & options)
   mapping_status_sub_ = create_subscription<std_msgs::msg::String>(
     "/mapping_manager/status", latched,
     std::bind(&QuadrupedController::mappingStatusCallback, this, std::placeholders::_1));
+  // robot_agent (C2 handshake) and map_manager (C2 maps), both latched
+  c2_status_sub_ = create_subscription<std_msgs::msg::String>(
+    "/c2_status", latched, [this](const std_msgs::msg::String::SharedPtr msg) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      c2_status_ = msg->data;
+    });
+  graph_maps_hash_sub_ = create_subscription<std_msgs::msg::String>(
+    "/graph_maps_hash", latched, [this](const std_msgs::msg::String::SharedPtr msg) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      graph_maps_hash_ = msg->data;
+    });
+  // goaway_yasmin's next waypoint of the running navplan, latched
+  progress_sub_ = create_subscription<htxgrrt_msgs::msg::NavigationPlanProgress>(
+    "/curr_navplan_progress", latched,
+    [this](const htxgrrt_msgs::msg::NavigationPlanProgress::SharedPtr msg) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      progress_navplan_id_ = msg->navplan_id;
+      progress_index_ = msg->waypoint_index;
+      progress_count_ = msg->waypoint_count;
+    });
 
   // Read by goaway_locomotion_node in its Velocity state.
   consolidated_pub_ = create_publisher<geometry_msgs::msg::Twist>(
     "/consolidated_quadruped_cmd_vel", 10);
   joint_state_pub_ = create_publisher<sensor_msgs::msg::JointState>("joint_states", 10);
-  main_status_pub_ = create_publisher<Status>("quadruped_main_status", 10);
+  main_status_pub_ = create_publisher<Status>("robot_main_status", 10);
   // True while the safety teleop works (an assisted_teleop goal is running). Latched.
   safety_ready_pub_ = create_publisher<std_msgs::msg::Bool>(
     "~/safety_ready", rclcpp::QoS(1).transient_local());
@@ -572,6 +597,9 @@ std::string QuadrupedController::robotMode()
 void QuadrupedController::mainStatusTimerCallback()
 {
   Status status;
+  status.header.stamp = now();
+  status.header.frame_id = "map";
+  status.robot_info = robot_info_;
   status.robot_mode = robotMode();
   std::string auto_pause;
   {
@@ -595,9 +623,16 @@ void QuadrupedController::mainStatusTimerCallback()
     // PAUSED overlays the state machine's state
     status.navigation_state = status.is_paused ? Status::PAUSED : yasmin_state_;
     status.localization_status = localization_status_;
-    status.current_map = current_map_;
+    status.current_map_id = current_map_;
     status.current_navplan_id = current_navplan_id_;
     status.current_navplan_status = current_navplan_status_;
+    // Progress only for the plan the status shows
+    const bool progress_ours = progress_navplan_id_ != 0 &&
+      progress_navplan_id_ == current_navplan_id_;
+    status.navplan_waypoint_index = progress_ours ? progress_index_ : -1;
+    status.navplan_waypoint_count = progress_ours ? progress_count_ : 0;
+    status.c2_status = c2_status_;
+    status.graph_maps_hash = graph_maps_hash_;
     status.locomotion_policy = policy_;
     status.height_scan_lost = policy_ == Status::HTX && htx_scan_lost_ &&
       (now() - last_htx_time_).seconds() < kHtxStateTimeout;
@@ -820,7 +855,7 @@ bool QuadrupedController::startSwitch(const std::string & target, std::string & 
   switch_thread_ = std::thread(
     target == Status::HTX ? &QuadrupedController::switchToHtx : &QuadrupedController::switchToUnitree,
     this);
-  message = "Switching to " + target + " (quadruped_main_status.locomotion_policy changes when done)";
+  message = "Switching to " + target + " (robot_main_status.locomotion_policy changes when done)";
   RCLCPP_INFO(get_logger(), "%s", message.c_str());
   return true;
 }

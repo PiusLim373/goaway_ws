@@ -5,8 +5,9 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import AnyLaunchDescriptionSource, PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 
 
 # Sim2Sim with unitree_rl_mjlab's simulator on lo (simulate/config.yaml l1_cloud: 1): the robot's
@@ -24,6 +25,11 @@ def generate_launch_description():
     # Not 'mapping': the FAST_LIO include sets that launch configuration for the whole launch
     mapping_arg = DeclareLaunchArgument('slam_mapping', default_value='true')
     maps_dir_arg = DeclareLaunchArgument('maps_dir', default_value='~/.htxgrrt/maps')
+    # bootup.env (compose env_file): this robot's fleet id and the C2 link
+    robot_id_arg = DeclareLaunchArgument(
+        'robot_id', default_value=EnvironmentVariable('ROBOT_ID', default_value='go2_01'))
+    c2_bypass_arg = DeclareLaunchArgument(
+        'c2_bypass', default_value='1')
 
     # For goaway_ui / Lichtblick
     rosbridge = IncludeLaunchDescription(
@@ -42,6 +48,7 @@ def generate_launch_description():
     quadruped_controller = Node(
         package='goaway_quadruped_controller',
         executable='goaway_quadruped_controller_node',
+        parameters=[{'robot_id': ParameterValue(LaunchConfiguration('robot_id'), value_type=str)}],
         output='screen')
 
     locomotion = ExecuteProcess(
@@ -120,6 +127,25 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('nav2')),
         output='screen')
 
+    # map_manager: maps/c2/ (C2 maps), /graph_maps_hash, /map_manager/sync_c2_maps
+    map_manager = Node(
+        package='map_manager',
+        executable='map_manager_node',
+        name='map_manager',
+        parameters=[{'maps_dir': LaunchConfiguration('maps_dir')}],
+        output='screen')
+
+    # robot_agent: the C2 handshake (/c2_status); goaway_yasmin waits for it in INITIALIZING
+    robot_agent = Node(
+        package='htxgrrt_robot_agent',
+        executable='robot_agent',
+        name='robot_agent',
+        additional_env={'C2_BYPASS': LaunchConfiguration('c2_bypass'),
+                        'ROBOT_ID': LaunchConfiguration('robot_id')},
+        respawn=True,
+        respawn_delay=2.0,
+        output='screen')
+
     # Mapping sessions (slam_toolbox, idle until ~/start_mapping): maps in ~/.htxgrrt/maps
     mapping = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
@@ -130,6 +156,8 @@ def generate_launch_description():
     # Arguments first: a Node reads its LaunchConfigurations when it runs, in list order
     return LaunchDescription([
         height_map_arg, rosbridge_arg, odom_source_arg, nav2_arg, mapping_arg, maps_dir_arg,
+        robot_id_arg, c2_bypass_arg,
         rosbridge, robot_state_publisher, quadruped_controller, locomotion, odometry, height_map,
         lidar_self_filter, cloud_accumulator, nav2,
-        localization_manager, goaway_yasmin, navplan_processor, mapping])
+        localization_manager, goaway_yasmin, navplan_processor, map_manager, robot_agent,
+        mapping])

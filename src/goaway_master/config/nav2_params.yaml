@@ -93,7 +93,7 @@ controller_server:
       required_movement_angle: 0.2
       movement_time_allowance: 15.0
       # Patched in our nav2: no timeout while paused, the allowance restarts on unpause
-      pause_status_topic: /quadruped_main_status
+      pause_status_topic: /robot_main_status
     general_goal_checker:
       stateful: True
       plugin: "nav2_controller::SimpleGoalChecker"

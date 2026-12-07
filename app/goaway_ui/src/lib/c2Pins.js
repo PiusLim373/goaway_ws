@@ -143,7 +143,7 @@ export function carryAcross(from, stops, turnOf = rotationTurn(), frameOf = () =
 
 // Planned stops (each carrying its map) as htxgrrt_msgs/Waypoint. Two switches in a row on
 // different maps are a pair crossing over: they become one map_switch waypoint, the second
-// giving new_map_name / new_map_pose. A switch the route only passes by goes as simple.
+// giving new_map_id / new_map_pose (s.map is a map_id). A switch the route only passes by goes as simple.
 // The relocalize heading on the new map is worked out from the switch the robot stops at, so a
 // stale heading stored on the other side can never be sent.
 // With `frameOf` (matched walls) the relocalize pose is the stop carried through the frame,
@@ -153,12 +153,12 @@ export function stopsToWaypoints(stops, turnOf = rotationTurn(), frameOf = () =>
   for (let i = 0; i < stops.length; i++) {
     const s = stops[i]
     const next = stops[i + 1]
-    const base = { id: out.length + 1, name: s.name ?? '', map_name: s.map, pose: poseOf(s) }
+    const base = { id: out.length + 1, name: s.name ?? '', map_id: s.map, pose: poseOf(s) }
     if (s.type === 'map_switch' && next?.type === 'map_switch' && next.map !== s.map) {
       const frame = frameOf(s.map, next.map)
       const yaw = frame ? (effectiveYaw(s) ?? 0) + frame.turn : pairedYaw(effectiveYaw(s) ?? 0, s.map, next.map, turnOf)
       const at = frame ? through(frame, s) : next
-      out.push({ ...base, type: 'map_switch', new_map_name: next.map, new_map_pose: poseOf({ ...next, ...at, yaw, headingSet: true }) })
+      out.push({ ...base, type: 'map_switch', new_map_id: next.map, new_map_pose: poseOf({ ...next, ...at, yaw, headingSet: true }) })
       i++
     } else {
       out.push({ ...base, type: WAYPOINT_TYPE[s.type] ?? 'simple' })

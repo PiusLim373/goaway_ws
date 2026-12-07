@@ -101,10 +101,11 @@ function boxLabel(box, resolution) {
 /**
  * props:
  *   open        bool
- *   source        { cells, width, height, resolution, origin, name|null }
- *                 `name` null in create mode, which is what disables Save.
- *   existingNames string[]  2D maps already on disk, for the overwrite warning
- *   onSave        (name, blob, meta) => Promise   resolves when written
+ *   source        { cells, width, height, resolution, origin, mapId|null, name|null, readOnly }
+ *                 `mapId` null in create mode, or readOnly (a C2 map): Save disabled.
+ *   existingNames string[]  names already in use, for the duplicate-name warning
+ *   onSave        ({ mapId|null, name }, blob, meta) => Promise<{ map_id, name }>
+ *                 mapId null = Save as (a new map_id); resolves when written
  *   onClose       () => void
  */
 export function MapEditorModal({ open, source, existingNames = [], onSave, onClose }) {
@@ -120,7 +121,9 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
   const [error, setError] = useState(null)
   const [namePrompt, setNamePrompt] = useState(null)   // null | { value, overwriteOk }
   const [confirmCancel, setConfirmCancel] = useState(false)
-  const [mapName, setMapName] = useState(source?.name ?? null)
+  // What Save writes to: { mapId, name }; mapId null until saved (or for a read-only map)
+  const [target, setTarget] = useState({ mapId: source?.readOnly ? null : source?.mapId ?? null,
+    name: source?.name ?? null })
   // Drives the rail's tooltips. A CSS :hover rule would be cheaper, but it needs a descendant
   // selector, which the inline styles used throughout this file cannot express -- and the
   // alternative, global class names in index.css for one component, is worse. Six buttons.
@@ -129,7 +132,7 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
   // past setup reads them off `source`. docRef is what the draw loop reads; this is for render.
   const [doc, setDoc] = useState(null)
   const [cropBox, setCropBoxState] = useState(null)   // null | { x, y, w, h } in cells
-  const [confirmReplace, setConfirmReplace] = useState(null)   // null | name about to be replaced
+  const [confirmReplace, setConfirmReplace] = useState(null)   // null | target about to be replaced
 
   const viewportRef = useRef(null)
   const displayRef = useRef(null)
@@ -179,7 +182,7 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
       origin: source.origin,
       resolution: source.resolution,
     }
-    savedRef.current = { name: source.name ?? null, width: source.width, height: source.height,
+    savedRef.current = { mapId: source.mapId ?? null, width: source.width, height: source.height,
       origin: source.origin }
     setDoc(docRef.current)
     setCropBox(null)
@@ -187,7 +190,7 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
     setUndoDepth(0)
     setDirty(false)
     setError(null)
-    setMapName(source.name ?? null)
+    setTarget({ mapId: source.readOnly ? null : source.mapId ?? null, name: source.name ?? null })
     rebuildBuffer()
   }, [open, source, rebuildBuffer, setCropBox])
 
@@ -611,19 +614,20 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
 
   // -- save ----------------------------------------------------------------
 
-  async function writeMap(name) {
+  async function writeMap(dest) {
     setBusy(true)
     setError(null)
     setConfirmReplace(null)
     try {
       const { width, height, origin } = docRef.current
       const blob = await cellsToPngBlob(cellsRef.current, width, height)
-      await onSave(name, blob, {
+      const saved = await onSave(dest, blob, {
         resolution: source.resolution,
         origin,
       })
-      savedRef.current = { name, width, height, origin }
-      setMapName(name)      // a saved-as map becomes the Save target from here on
+      const mapId = saved?.map_id ?? dest.mapId
+      savedRef.current = { mapId, width, height, origin }
+      setTarget({ mapId, name: saved?.name ?? dest.name })   // a saved-as map is the Save target now
       setDirty(false)
       setNamePrompt(null)
     } catch (err) {
@@ -633,15 +637,16 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
     }
   }
 
-  // Writing a cropped map back under the name it was opened (or last saved) as replaces that
+  // Writing a cropped map back over the map it was opened (or last saved) as replaces that
   // map with the smaller area, so that one is confirmed. Any other write goes straight through.
-  function requestWrite(name) {
+  function requestWrite(dest) {
     const s = savedRef.current
     const d = docRef.current
-    const replacesWithCrop = s && name === s.name && (s.width !== d.width || s.height !== d.height
-      || s.origin[0] !== d.origin[0] || s.origin[1] !== d.origin[1])
-    if (replacesWithCrop) setConfirmReplace(name)
-    else writeMap(name)
+    const replacesWithCrop = s && dest.mapId && dest.mapId === s.mapId
+      && (s.width !== d.width || s.height !== d.height
+        || s.origin[0] !== d.origin[0] || s.origin[1] !== d.origin[1])
+    if (replacesWithCrop) setConfirmReplace(dest)
+    else writeMap(dest)
   }
 
   if (!open || !source) return null
@@ -664,7 +669,17 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
           dashboard panels and looks squeezed at full-screen width. */}
       <div className="panel-header" style={{ background: 'var(--panel-bg)', padding: '10px 14px' }}>
         <span style={{ color: 'var(--text-h)' }}>
-          Map Editor — <span style={{ textTransform: 'none' }}>{mapName ?? 'unsaved'}</span>
+          Map Editor — <span style={{ textTransform: 'none' }}>{target.name ?? 'unsaved'}</span>
+          {target.mapId && (
+            <span title={target.mapId} style={{ textTransform: 'none', fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-dim)', marginLeft: 6 }}>
+              {target.mapId.slice(0, 8)}
+            </span>
+          )}
+          {source.readOnly && (
+            <span style={{ textTransform: 'none', fontSize: 10, color: '#F59E0B', marginLeft: 6 }}>
+              C2 map, read-only: Save as
+            </span>
+          )}
         </span>
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-dim)' }}>
           {shown.width} × {shown.height} px · {source.resolution} m/px
@@ -913,9 +928,9 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
           </button>
           <button
             className="btn-icon px-4 py-1.5 text-xs"
-            onClick={() => requestWrite(mapName)}
-            disabled={busy || !mapName}
-            title={mapName ? undefined : 'This map has no name yet — use Save as'}
+            onClick={() => requestWrite(target)}
+            disabled={busy || !target.mapId}
+            title={target.mapId ? undefined : 'Not saved yet (or a C2 map) — use Save as'}
           >
             {busy ? 'Saving…' : 'Save'}
           </button>
@@ -928,7 +943,7 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
             }}
             // Only a brand-new map gets the date seed; re-saving an existing one keeps its
             // own name so the operator does not accidentally fork it under a new date.
-            onClick={() => setNamePrompt({ value: mapName ?? todayPrefix() })}
+            onClick={() => setNamePrompt({ value: target.name ?? todayPrefix() })}
             disabled={busy}
           >
             Save as ▶
@@ -941,25 +956,23 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
           prompt={namePrompt}
           setPrompt={setNamePrompt}
           valid={nameValid}
-          // Warn, then let them through. Re-cutting a map under
-          // its existing name is a normal thing to want.
-          overwrites={nameValid && namePrompt.value !== mapName &&
-            existingNames.includes(namePrompt.value)}
+          // Names may repeat (a new map_id each Save as): warn only.
+          duplicate={nameValid && existingNames.includes(namePrompt.value)}
           busy={busy}
-          onConfirm={() => requestWrite(namePrompt.value)}
+          onConfirm={() => requestWrite({ mapId: null, name: namePrompt.value })}
         />
       )}
 
       {confirmReplace && (
         <Scrim>
-          <Card title={`Replace ${confirmReplace} with the cropped area?`}>
+          <Card title={`Replace ${confirmReplace.name} with the cropped area?`}>
             <div style={{ fontSize: 13, color: 'var(--text)' }}>
-              {confirmReplace} is {savedRef.current.width} × {savedRef.current.height} px; saving
-              replaces it with this {shown.width} × {shown.height} px area, and the rest is lost from{' '}
-              {confirmReplace}.png. Use Save as to keep both.
+              {confirmReplace.name} is {savedRef.current.width} × {savedRef.current.height} px; saving
+              replaces it with this {shown.width} × {shown.height} px area, and the rest is lost.
+              Use Save as to keep both.
             </div>
             <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>
-              A robot with {confirmReplace} loaded keeps the old one until it loads it again.
+              A robot with {confirmReplace.name} loaded keeps the old one until it loads it again.
             </div>
             <div className="flex gap-3 justify-end mt-1">
               <button
@@ -1009,10 +1022,10 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
   )
 }
 
-function NamePromptModal({ prompt, setPrompt, valid, overwrites, busy, onConfirm }) {
+function NamePromptModal({ prompt, setPrompt, valid, duplicate, busy, onConfirm }) {
   return (
     <Scrim>
-      <Card title={overwrites ? 'Overwrite existing map' : 'Save map as'}>
+      <Card title="Save map as">
         <input
           value={prompt.value}
           autoFocus
@@ -1026,16 +1039,16 @@ function NamePromptModal({ prompt, setPrompt, valid, overwrites, busy, onConfirm
           }}
         />
         <div style={{ fontSize: 11, color: 'var(--text-dim)' }}>
-          Letters, numbers and underscores only — the name becomes a ROS map name and a filename.
+          Letters, numbers and underscores only. Saved as a new map with its own map_id.
         </div>
         {prompt.value.length > 0 && !valid && (
           <div style={{ fontSize: 11, color: '#EF4444' }}>Invalid name.</div>
         )}
-        {overwrites && (
-          <div style={{ fontSize: 12, color: '#EF4444' }}>
+        {duplicate && (
+          <div style={{ fontSize: 12, color: '#F59E0B' }}>
             <span style={{ marginRight: 4 }}>⚠</span>
-            <strong>&quot;{prompt.value}&quot; already exists.</strong> Saving replaces both{' '}
-            {prompt.value}.png and {prompt.value}.yaml on disk. This cannot be undone.
+            <strong>&quot;{prompt.value}&quot; is already used by another map.</strong> Both are
+            kept: the map_id is the unique key, the name is only a label.
           </div>
         )}
         <div className="flex gap-3 justify-end mt-1">
@@ -1045,7 +1058,7 @@ function NamePromptModal({ prompt, setPrompt, valid, overwrites, busy, onConfirm
           <button
             className="px-4 py-1.5 rounded text-xs font-medium"
             style={{
-              background: overwrites ? '#DC2626' : 'var(--accent-bright)', color: '#fff',
+              background: 'var(--accent-bright)', color: '#fff',
               fontFamily: 'var(--font-mono)',
               border: 'none', cursor: !valid || busy ? 'not-allowed' : 'pointer',
               opacity: !valid || busy ? 0.5 : 1,
@@ -1053,7 +1066,7 @@ function NamePromptModal({ prompt, setPrompt, valid, overwrites, busy, onConfirm
             onClick={onConfirm}
             disabled={!valid || busy}
           >
-            {busy ? 'Saving…' : (overwrites ? 'Overwrite ▶' : 'Save ▶')}
+            {busy ? 'Saving…' : 'Save ▶'}
           </button>
         </div>
       </Card>

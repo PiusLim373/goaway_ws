@@ -2,6 +2,7 @@
 """Mapping sessions with slam_toolbox (2D: /utlidar/scan + the leg odometry).
 
     ros2 service call /mapping_manager/start_mapping htxgrrt_msgs/srv/StringTrigger "{data: my_map}"
+    (data = display name; the session gets a new map_id, returned in the message and status)
     ros2 service call /mapping_manager/stop_mapping std_srvs/srv/Trigger
 
 slam_toolbox is launched idle (an unconfigured lifecycle node). start_mapping configures and
@@ -9,13 +10,15 @@ activates it; stop_mapping saves the map, then deactivates and cleans it up, so 
 starts from an empty mapper. Its live map is on /mapping/map, so map_server's /map, AMCL and the
 global costmap keep the map they had.
 
-THE MAP STORE (the layout the C2 reads)
+THE MAP STORE (map_manager.map_store; files are keyed by map_id, the name is in the yaml)
 
-    <maps_dir>/png/<name>.png + .yaml        2D grid for map_server / AMCL / C2 (trinary greys)
-    <maps_dir>/slam/<name>.posegraph + .data slam_toolbox's pose graph, to extend or regenerate
-                                             the map later (its grid is only free/occupied/unknown)
-    <maps_dir>/slam/<name>.png + .yaml       the map as slam_toolbox made it (the UI's editor
-                                             only rewrites png/)
+    <maps_dir>/png/<map_id>.png + .yaml        2D grid for map_server / AMCL / C2 (trinary greys)
+    <maps_dir>/slam/<map_id>.posegraph + .data slam_toolbox's pose graph, to extend or
+                                               regenerate the map later
+    <maps_dir>/slam/<map_id>.png + .yaml       the map as slam_toolbox made it (the UI's editor
+                                               only rewrites png/)
+
+Names may repeat: the map_id is the unique key.
 
 AMCL keeps running during a session with its map -> odom broadcast off: slam_toolbox publishes
 map -> odom instead, and two publishers would fight.
@@ -30,7 +33,6 @@ unconfigured, AMCL's broadcast on. A launch shutdown takes slam_toolbox and AMCL
 
 import json
 import os
-import re
 import threading
 import time
 
@@ -44,7 +46,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 
-from htxgrrt_msgs.msg import QuadrupedMainStatus
+from htxgrrt_msgs.msg import RobotMainStatus
 from htxgrrt_msgs.srv import StringTrigger
 from lifecycle_msgs.msg import Transition
 from lifecycle_msgs.srv import ChangeState, GetState
@@ -54,12 +56,11 @@ from slam_toolbox.srv import Pause, SerializePoseGraph
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 
-# Same rule in the UI, ui_backend.js and here: also the path-traversal defence.
-MAP_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
+from map_manager.map_store import (FREE_THRESH, is_map_name, map_yaml_text, new_map_id,
+                                   now_iso, OCCUPIED_THRESH, short_id, write_atomic)
 
-# Greys and thresholds as ui_backend.js: map_server reads occ = (255 - pixel) / 255.
+# Greys as ui_backend.js: map_server reads occ = (255 - pixel) / 255.
 PX_OCCUPIED, PX_UNKNOWN, PX_FREE = 0, 205, 255
-OCCUPIED_THRESH, FREE_THRESH = 0.65, 0.15
 
 
 class MappingManagerNode(Node):
@@ -72,7 +73,7 @@ class MappingManagerNode(Node):
         self.declare_parameter('amcl_node', '/amcl')   # '' leaves AMCL alone
         self.declare_parameter('map_topic', '/mapping/map')
         self.declare_parameter('odom_status_topic', '/goaway_odometry/status')
-        self.declare_parameter('status_topic', '/quadruped_main_status')
+        self.declare_parameter('status_topic', '/robot_main_status')
         self.declare_parameter('require_paused', True)   # refuse while nav owns the robot
         self.declare_parameter('resume_hold_sec', 1.5)
         self.declare_parameter('map_wait_sec', 5.0)      # for the final map after scans stop
@@ -82,16 +83,18 @@ class MappingManagerNode(Node):
         self._lock = threading.Lock()   # session state
         self._state = 'idle'            # idle | starting | mapping | saving
         self._map_name = ''
+        self._map_id = ''
         self._started_at = 0.0
         self._message = ''
-        self._last_saved = ''
+        self._last_saved = ''           # map_id
+        self._last_saved_name = ''
         self._last_saved_at = 0.0
         self._map = None                # latest /mapping/map of this session
         self._map_rx = 0.0              # monotonic time it arrived
         self._odom_paused = False
         self._odom_resumed_at = 0.0
         self._scans_paused = False      # what we asked slam_toolbox for
-        self._robot_paused = None       # quadruped_main_status.is_paused
+        self._robot_paused = None       # robot_main_status.is_paused
         self._robot_status_rx = 0.0
 
         self._srv_group = MutuallyExclusiveCallbackGroup()   # start / stop never interleave
@@ -123,7 +126,7 @@ class MappingManagerNode(Node):
             String, self._param('odom_status_topic'), self._odom_status_cb, 10,
             callback_group=self._aux_group)
         self.create_subscription(
-            QuadrupedMainStatus, self._param('status_topic'), self._robot_status_cb, 10,
+            RobotMainStatus, self._param('status_topic'), self._robot_status_cb, 10,
             callback_group=self._aux_group)
 
         self.create_service(
@@ -168,10 +171,12 @@ class MappingManagerNode(Node):
                 'state': self._state,
                 'mapping': self._state in ('starting', 'mapping', 'saving'),
                 'map_name': self._map_name,
+                'map_id': self._map_id,
                 'started_at': self._started_at,
                 'scans_paused': self._scans_paused,
                 'map_size': size,
                 'last_saved': self._last_saved,
+                'last_saved_name': self._last_saved_name,
                 'last_saved_at': self._last_saved_at,
                 'message': self._message,
             }
@@ -263,8 +268,8 @@ class MappingManagerNode(Node):
 
     # -- map files -------------------------------------------------------------
 
-    def _write_map(self, grid, name):
-        """png/<name>.png + yaml (the C2 format), and the same pair in slam/ (the untouched
+    def _write_map(self, grid, map_id, name, created_at):
+        """png/<map_id>.png + yaml (the C2 format), and the same pair in slam/ (the untouched
         copy; the UI's editor only rewrites png/). Returns the png path."""
         w, h = grid.info.width, grid.info.height
         data = np.asarray(grid.data, dtype=np.int16).reshape(h, w)
@@ -276,30 +281,22 @@ class MappingManagerNode(Node):
         tri[known & (data <= FREE_THRESH * 100)] = PX_FREE
 
         o = grid.info.origin
-        yaw = 2.0 * np.arctan2(o.orientation.z, o.orientation.w)
-        origin = f'[{o.position.x:.6f}, {o.position.y:.6f}, {yaw:.6f}]'
-        res = grid.info.resolution
+        yaw = float(2.0 * np.arctan2(o.orientation.z, o.orientation.w))
+        origin = [o.position.x, o.position.y, yaw]
 
         def save(img, path):
             tmp = path + '.tmp.png'
             Image.fromarray(img, mode='L').save(tmp)
             os.replace(tmp, path)
 
-        def save_yaml(path, lines):
-            tmp = path + '.tmp'
-            with open(tmp, 'w') as f:
-                f.write('\n'.join(lines) + '\n')
-            os.replace(tmp, path)
-
-        yaml = [
-            f'image: {name}.png', 'mode: trinary', f'resolution: {res:.6g}', f'origin: {origin}',
-            'negate: 0', f'occupied_thresh: {OCCUPIED_THRESH}', f'free_thresh: {FREE_THRESH}']
+        yaml = map_yaml_text(map_id, name, created_at, grid.info.resolution, origin,
+                             OCCUPIED_THRESH, FREE_THRESH)
         for sub in ('slam', 'png'):   # png/ last: it is what the UI / C2 see
             d = os.path.join(self._maps_dir(), sub)
             os.makedirs(d, exist_ok=True)
-            save(tri, os.path.join(d, f'{name}.png'))
-            save_yaml(os.path.join(d, f'{name}.yaml'), yaml)
-        return os.path.join(self._maps_dir(), 'png', f'{name}.png')
+            save(tri, os.path.join(d, f'{map_id}.png'))
+            write_atomic(os.path.join(d, f'{map_id}.yaml'), yaml)
+        return os.path.join(self._maps_dir(), 'png', f'{map_id}.png')
 
     # -- services --------------------------------------------------------------
 
@@ -318,25 +315,21 @@ class MappingManagerNode(Node):
         if busy:
             response.message = f'a mapping session is already active ({current})'
             return response
-        if not MAP_NAME_RE.match(name):
+        if not is_map_name(name):
             response.message = f"invalid map name '{name}': use letters, digits and _"
-            return response
-        maps = self._maps_dir()
-        if (os.path.exists(os.path.join(maps, 'png', f'{name}.png'))
-                or os.path.exists(os.path.join(maps, 'slam', f'{name}.posegraph'))):
-            response.message = f"a map named '{name}' already exists: pick another name"
             return response
         if self._param('require_paused'):
             fresh = time.monotonic() - self._robot_status_rx < 2.0
             if not fresh:
-                response.message = 'no quadruped_main_status: is the controller running?'
+                response.message = 'no robot_main_status: is the controller running?'
                 return response
             if not self._robot_paused:
                 response.message = 'navigation owns the robot: pause it first'
                 return response
 
-        self._set(state='starting', map_name=name, started_at=time.time(), map=None,
-                  message='starting slam_toolbox')
+        map_id = new_map_id()
+        self._set(state='starting', map_name=name, map_id=map_id, started_at=time.time(),
+                  map=None, message='starting slam_toolbox')
         self._set_amcl_tf_broadcast(False)
         ok, msg = self._slam_to('unconfigured')   # a fresh mapper every session
         if ok:
@@ -344,15 +337,16 @@ class MappingManagerNode(Node):
         if not ok:
             self._slam_to('unconfigured')
             self._set_amcl_tf_broadcast(True)
-            self._set(state='idle', map_name='', started_at=0.0, message=f'start failed: {msg}')
+            self._set(state='idle', map_name='', map_id='', started_at=0.0,
+                      message=f'start failed: {msg}')
             response.message = f'could not start mapping: {msg}'
             return response
         with self._lock:
             self._scans_paused = False
         self._set(state='mapping', message='mapping')
-        self.get_logger().info(f'mapping session "{name}" started')
+        self.get_logger().info(f'mapping session "{name}" started (map_id {map_id})')
         response.success = True
-        response.message = f"mapping '{name}' started"
+        response.message = f"mapping '{name}' started (map_id {map_id})"
         return response
 
     def _stop_cb(self, _request, response):
@@ -362,6 +356,8 @@ class MappingManagerNode(Node):
                 response.message = 'no active mapping session'
                 return response
             name = self._map_name
+            map_id = self._map_id
+            created_at = now_iso()
         self._set(state='saving', message='saving the map')
 
         # No new scans, then the next map slam_toolbox publishes is the final one.
@@ -381,10 +377,10 @@ class MappingManagerNode(Node):
             errors.append('no map received (did the robot move?)')
         else:
             try:
-                saved.append(self._write_map(grid, name))
+                saved.append(self._write_map(grid, map_id, name, created_at))
             except (OSError, ValueError) as exc:
                 errors.append(f'could not write the map: {exc}')
-            base = os.path.join(self._maps_dir(), 'slam', name)
+            base = os.path.join(self._maps_dir(), 'slam', map_id)
             os.makedirs(os.path.dirname(base), exist_ok=True)
             res = self._call(self._slam_serialize, SerializePoseGraph.Request(filename=base),
                              timeout=float(self._param('serialize_timeout_sec')))
@@ -397,11 +393,13 @@ class MappingManagerNode(Node):
         self._set_amcl_tf_broadcast(True)
 
         if saved:
-            self._set(state='idle', map_name='', started_at=0.0, last_saved=name,
-                      last_saved_at=time.time(), scans_paused=False,
-                      message=f'saved png/{name}.png' + (f' ({"; ".join(errors)})' if errors else ''))
+            # 'saved ' prefix: the UI opens the editor on it (map_id in last_saved)
+            self._set(state='idle', map_name='', map_id='', started_at=0.0, last_saved=map_id,
+                      last_saved_name=name, last_saved_at=time.time(), scans_paused=False,
+                      message=f"saved '{name}' ({short_id(map_id)})"
+                      + (f' ({"; ".join(errors)})' if errors else ''))
         else:
-            self._set(state='idle', map_name='', started_at=0.0, scans_paused=False,
+            self._set(state='idle', map_name='', map_id='', started_at=0.0, scans_paused=False,
                       message=f'map NOT saved: {"; ".join(errors)}')
         self.get_logger().info(f'mapping session "{name}" ended: {self._message}')
         response.success = bool(saved) and not errors
@@ -436,7 +434,8 @@ class MappingManagerNode(Node):
                 # Died or was driven elsewhere: the map is gone.
                 self._slam_to('unconfigured')
                 self._set_amcl_tf_broadcast(True)
-                self._set(state='idle', map_name='', started_at=0.0, scans_paused=False,
+                self._set(state='idle', map_name='', map_id='', started_at=0.0,
+                          scans_paused=False,
                           message='slam_toolbox stopped on its own: map NOT saved')
                 self.get_logger().error('slam_toolbox is no longer active; session ended')
                 return

@@ -8,11 +8,13 @@ import { Toast } from '../ui/Toast'
 import { WarningModal } from '../ui/WarningModal'
 
 // mapping_manager's state (JSON, latched, 1 Hz): state idle | starting | mapping | saving,
-// map_name, started_at, scans_paused, map_size [w, h] m, last_saved, message.
+// map_name, map_id, started_at, scans_paused, map_size [w, h] m, last_saved (map_id),
+// last_saved_name, message.
 const STATUS_TOPIC = '/mapping_manager/status'
-// Same rule as mapping_manager: letters, digits, _
+// Same rule as mapping_manager: letters, digits, _. Names may repeat: map_id is the key.
 const NAME_RE = /^[A-Za-z0-9_]+$/
-const PNG_DIR = '~/.htxgrrt/maps/png/'
+const MAPS_DIR = '~/.htxgrrt/maps/'
+const DUP_NOTE = 'map_id is the unique key, the name is only a label'
 
 const mono = { fontFamily: 'var(--font-mono)' }
 const labelStyle = { ...mono, fontSize: 10, color: 'var(--text-dim)', letterSpacing: '0.06em' }
@@ -37,6 +39,25 @@ async function api(url, init) {
   throw new Error(body.error || `HTTP ${r.status}`)
 }
 
+const id8 = (mapId) => (mapId ? mapId.slice(0, 8) : '')
+
+// The map_id as small info: first 8 chars, the full id on hover, click to copy.
+function MapIdTag({ mapId, onCopied }) {
+  if (!mapId) return null
+  return (
+    <span
+      title={`map_id ${mapId} (click to copy)`}
+      onClick={(e) => {
+        e.stopPropagation()
+        navigator.clipboard?.writeText(mapId).then(() => onCopied?.(mapId)).catch(() => {})
+      }}
+      style={{ ...mono, fontSize: 10, color: 'var(--text-dim)', cursor: 'copy', marginLeft: 6 }}
+    >
+      {id8(mapId)}
+    </span>
+  )
+}
+
 // The session on top (＋ NEW MAP -> name + START -> mapping +
 // ✎ EDIT & SAVE), the maps in the system below it, always shown (edit, download, delete,
 // upload). blocked: navigation owns the robot (unpaused); mapping_manager refuses then.
@@ -53,7 +74,7 @@ export function MappingWidget({ blocked }) {
   const [maps2d, setMaps2d] = useState([])
   const [storeError, setStoreError] = useState(null)
   const [editor, setEditor] = useState(null)   // null | { source }
-  const [opening, setOpening] = useState(null) // map name whose editor is loading
+  const [opening, setOpening] = useState(null) // map_id whose editor is loading
   const [uploadError, setUploadError] = useState(null)
   const [warning, setWarning] = useState(null) // null | { title, body, onConfirm }
   const [toast, setToast] = useState(null)     // null | { message, tone }
@@ -89,8 +110,10 @@ export function MappingWidget({ blocked }) {
   // -- session --------------------------------------------------------------
 
   const validName = NAME_RE.test(name)
-  const nameTaken = maps2d.some((m) => m.name === name)
-  const canStart = active && state === 'idle' && validName && !nameTaken && !busy && !blocked
+  const nameTaken = maps2d.some((m) => m.name === name)   // allowed, with a warning
+  const canStart = active && state === 'idle' && validName && !busy && !blocked
+  const localMaps = maps2d.filter((m) => m.source !== 'c2')
+  const c2Maps = maps2d.filter((m) => m.source === 'c2')
   const canStop = mapping && !busy
 
   const openNew = () => {
@@ -116,7 +139,7 @@ export function MappingWidget({ blocked }) {
   // editor (or the page) keeps the unedited map.
   const stop = () => {
     if (!canStop) return
-    const session = st.map_name
+    const session = st.map_id
     setBusy(true)
     setResult(null)
     stopMapping(
@@ -124,41 +147,52 @@ export function MappingWidget({ blocked }) {
         setBusy(false)
         setResult({ ok: res.success, text: res.message })
         fetchMaps2d()
-        if (res.message?.startsWith('saved png/')) openEditor(session)
+        if (session && res.message?.startsWith('saved ')) openEditor(session)
       },
       (err) => { setBusy(false); setResult({ ok: false, text: `Error: ${err}` }) })
   }
 
   // -- maps -----------------------------------------------------------------
 
-  async function openEditor(mapName) {
-    setOpening(mapName)
+  async function openEditor(mapId) {
+    setOpening(mapId)
     try {
-      const entry = await api(`/api/maps2d/${mapName}/meta`)
-      const img = await loadMapImage(mapName)
+      const entry = await api(`/api/maps2d/${mapId}/meta`)
+      const img = await loadMapImage(mapId)
       const { cells, width, height } = imageToCells(img)
       setEditor({
         source: {
           cells, width, height,
           resolution: entry.resolution ?? 0.05,
           origin: entry.origin ?? [0, 0, 0],
-          name: mapName,
+          mapId,
+          name: entry.name || null,
+          readOnly: entry.source === 'c2',
         },
       })
     } catch (err) {
-      showToast(`Could not open ${mapName}: ${err.message}`, 'warn')
+      showToast(`Could not open ${id8(mapId)}: ${err.message}`, 'warn')
     } finally {
       setOpening(null)
     }
   }
 
-  async function saveFromEditor(mapName, blob, meta) {
+  // dest.mapId null = Save as (the backend makes a new map_id). Returns { map_id, name }.
+  async function saveFromEditor(dest, blob, meta) {
     const form = new FormData()
-    form.append('png', blob, `${mapName}.png`)
+    form.append('png', blob, 'map.png')
     form.append('meta', JSON.stringify(meta))
-    await api(`/api/maps2d/${mapName}`, { method: 'POST', body: form })
+    let saved
+    if (dest.mapId) {
+      saved = await api(`/api/maps2d/${dest.mapId}`, { method: 'POST', body: form })
+    } else {
+      form.append('name', dest.name)
+      const from = editor?.source?.mapId ?? 'new'
+      saved = await api(`/api/maps2d/${from}/save_as`, { method: 'POST', body: form })
+    }
     fetchMaps2d()
-    showToast(`Saved ${mapName}`)
+    showToast(`Saved ${saved.name} (${id8(saved.map_id)})`)
+    return saved
   }
 
   function upload(e) {
@@ -173,42 +207,54 @@ export function MappingWidget({ blocked }) {
     }
     setUploadError(null)
 
-    const mapName = png.name.replace(/\.png$/i, '')
     const doIt = () => {
       setBusy(true)
       const form = new FormData()
       form.append('png', png)
       form.append('yaml', yaml)
       api('/api/maps2d', { method: 'POST', body: form })
-        .then(({ name: saved, overwritten }) => {
-          showToast(overwritten ? `Replaced ${saved}` : `Uploaded ${saved}`)
+        .then(({ name: saved, map_id: mapId, overwritten }) => {
+          showToast(`${overwritten ? 'Replaced' : 'Uploaded'} ${saved} (${id8(mapId)})`)
           fetchMaps2d()
         })
         .catch((err) => setUploadError(`Upload failed: ${err.message}`))
         .finally(() => setBusy(false))
     }
 
-    if (maps2d.some((m) => m.name === mapName)) {
-      setWarning({
-        title: `"${mapName}" already exists`,
-        body: 'Uploading overwrites both the .png and the .yaml on disk. This cannot be undone.',
-        onConfirm: () => { setWarning(null); doIt() },
-      })
-    } else {
-      doIt()
-    }
+    // Same map_id as a local map = the same map: it is replaced. Same name only: a new map.
+    yaml.text().then((text) => {
+      const yamlId = text.match(/^map_id:\s*['"]?([0-9a-f-]{36})/m)?.[1]
+      const yamlName = text.match(/^name:\s*['"]?([A-Za-z0-9_]+)/m)?.[1]
+      const name = yamlName ?? png.name.replace(/\.png$/i, '')
+      const same = yamlId && localMaps.find((m) => m.map_id === yamlId)
+      if (same) {
+        setWarning({
+          title: `"${same.name}" (${id8(yamlId)}) will be replaced`,
+          body: 'The upload has the same map_id: it overwrites that map\'s .png and .yaml. This cannot be undone.',
+          onConfirm: () => { setWarning(null); doIt() },
+        })
+      } else if (maps2d.some((m) => m.name === name)) {
+        setWarning({
+          title: `"${name}" is already used by another map`,
+          body: `The upload is added as a separate map: ${DUP_NOTE}.`,
+          onConfirm: () => { setWarning(null); doIt() },
+        })
+      } else {
+        doIt()
+      }
+    })
   }
 
   function remove(entry) {
     setWarning({
-      title: `"${entry.name}" will be deleted`,
-      body: `This permanently removes ${entry.name}.png and ${entry.name}.yaml`
+      title: `"${entry.name}" (${id8(entry.map_id)}) will be deleted`,
+      body: `This permanently removes png/${entry.map_id}.png and .yaml`
         + (entry.slam ? ', and its slam_toolbox pose graph in slam/' : '')
         + '. This cannot be undone.',
       onConfirm: () => {
         setWarning(null)
         setBusy(true)
-        api(`/api/maps2d/${entry.name}`, { method: 'DELETE' })
+        api(`/api/maps2d/${entry.map_id}`, { method: 'DELETE' })
           .then(() => { showToast(`Deleted ${entry.name}`); fetchMaps2d() })
           .catch((err) => showToast(`Delete failed: ${err.message}`, 'warn'))
           .finally(() => setBusy(false))
@@ -232,16 +278,16 @@ export function MappingWidget({ blocked }) {
     line = '⟳ Saving the map…'
     color = 'var(--accent-blue)'
   } else if (opening) {
-    line = `⟳ Opening ${opening} in the editor…`
+    line = `⟳ Opening ${id8(opening)} in the editor…`
     color = 'var(--accent-blue)'
   } else {
-    line = st?.last_saved ? `Last saved: png/${st.last_saved}.png` : 'Ready'
+    line = st?.last_saved ? `Last saved: ${st.last_saved_name || '?'} (${id8(st.last_saved)})` : 'Ready'
   }
 
   const nameHint = !creating || state !== 'idle' ? null
     : name && !validName ? 'Letters, digits and _ only'
-    : nameTaken ? `"${name}" exists: pick another name`
     : blocked ? 'Navigation owns the robot: pause it to start mapping'
+    : nameTaken ? `⚠ "${name}" is already used: ${DUP_NOTE}`
     : null
   const side = nameHint ?? result?.text ?? (state === 'idle' && st?.message?.startsWith('map NOT') ? st.message : null)
 
@@ -261,7 +307,9 @@ export function MappingWidget({ blocked }) {
           {inSession ? (
             <>
               <span style={{ ...mono, ...ellipsis, flex: 1, fontSize: 12, color: mapping ? '#22C55E' : 'var(--accent-blue)' }}>
-                ● MAPPING {st.map_name}{mapping ? ` — ${clock(st.started_at)}` : ''}
+                ● MAPPING {st.map_name}
+                <span style={{ color: 'var(--text-dim)', fontSize: 10 }}> {id8(st.map_id)}</span>
+                {mapping ? ` — ${clock(st.started_at)}` : ''}
                 {mapping && st.scans_paused && (
                   <span style={{ color: '#F59E0B' }}> — scans paused (skill / upright walk)</span>
                 )}
@@ -270,7 +318,7 @@ export function MappingWidget({ blocked }) {
                 onClick={stop}
                 disabled={!canStop}
                 className="btn-icon"
-                title={canStop ? 'Stop, save to png/<name>.png, then open the map editor' : undefined}
+                title={canStop ? 'Stop, save to png/<map_id>.png, then open the map editor' : undefined}
                 style={{ ...bigBtn, opacity: canStop ? 1 : 0.4, borderColor: canStop ? '#EF4444' : undefined }}
               >
                 ✎ EDIT &amp; SAVE
@@ -304,7 +352,7 @@ export function MappingWidget({ blocked }) {
                   fontSize: 12,
                   padding: '6px 8px',
                   borderRadius: 4,
-                  border: `1px solid ${name && (!validName || nameTaken) ? '#EF4444' : 'var(--border)'}`,
+                  border: `1px solid ${name && !validName ? '#EF4444' : nameTaken ? '#F59E0B' : 'var(--border)'}`,
                   background: 'var(--bg)',
                   color: 'var(--text-h)',
                 }}
@@ -349,7 +397,8 @@ export function MappingWidget({ blocked }) {
               title={side}
               style={{
                 ...mono, ...ellipsis, fontSize: 10,
-                color: nameHint || (result && !result.ok) || !result ? '#F87171' : 'var(--text-dim)',
+                color: nameHint?.startsWith('⚠') ? '#F59E0B'
+                  : nameHint || (result && !result.ok) || !result ? '#F87171' : 'var(--text-dim)',
               }}
             >
               {side}
@@ -358,11 +407,11 @@ export function MappingWidget({ blocked }) {
         </div>
       </div>
 
-      {/* Maps in the system */}
+      {/* Maps in the system: local (editable) and C2 (synced, read-only) */}
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div className="flex items-center gap-2">
-          <span style={labelStyle}>MAPS{maps2d.length > 0 ? ` (${maps2d.length})` : ''}</span>
-          <span style={{ ...mono, ...ellipsis, flex: 1, fontSize: 10, color: 'var(--text-dim)' }}>{PNG_DIR}</span>
+          <span style={labelStyle}>MAPS{localMaps.length > 0 ? ` (${localMaps.length})` : ''}</span>
+          <span style={{ ...mono, ...ellipsis, flex: 1, fontSize: 10, color: 'var(--text-dim)' }}>{MAPS_DIR}png/</span>
           <button
             className="btn-icon"
             style={{ fontSize: 11, padding: '4px 10px', flexShrink: 0 }}
@@ -381,53 +430,31 @@ export function MappingWidget({ blocked }) {
 
         {storeError ? (
           <div style={{ ...mono, fontSize: 11, color: '#EF4444' }}>⚠ Maps unavailable: {storeError}</div>
-        ) : maps2d.length === 0 ? (
+        ) : localMaps.length === 0 ? (
           <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>No maps yet: ＋ NEW MAP, or upload one.</div>
-        ) : maps2d.map((entry) => (
-          <div
-            key={entry.name}
-            className="flex items-center justify-between"
-            style={{ gap: 8, padding: '5px 8px', border: '1px solid var(--border)', borderRadius: 4, flexShrink: 0 }}
-          >
-            <div style={{ minWidth: 0 }}>
-              <div style={{ ...mono, ...ellipsis, fontSize: 12, color: 'var(--text-h)' }} title={entry.name}>
-                {entry.name}
-              </div>
-              <div style={{ ...mono, ...ellipsis, fontSize: 10, color: 'var(--text-dim)' }}>
-                {entry.width && entry.height ? `${entry.width}×${entry.height} px` : '? px'}
-                {entry.resolution ? ` · ${entry.resolution} m/px` : ''}
-                {entry.width && entry.resolution
-                  ? ` · ${(entry.width * entry.resolution).toFixed(1)}×${(entry.height * entry.resolution).toFixed(1)} m` : ''}
-                {' · '}{formatBytes(entry.pngBytes)}
-              </div>
-            </div>
-            <div className="flex" style={{ gap: 6, flexShrink: 0 }}>
-              <button
-                className="btn-icon" style={{ fontSize: 11, padding: '4px 8px' }}
-                onClick={() => openEditor(entry.name)} disabled={busy || opening != null}
-                title="Open in the map editor (Save / Save as)"
-              >
-                {opening === entry.name ? '⟳ Opening…' : '✎ Edit'}
-              </button>
-              <a
-                className="btn-icon"
-                style={{ fontSize: 11, padding: '4px 8px', textDecoration: 'none' }}
-                href={`/api/maps2d/${entry.name}/download`}
-                download={`${entry.name}_map.zip`}
-                title="Zip of the .png + .yaml"
-              >
-                ⬇ Download
-              </a>
-              <button
-                className="btn-icon"
-                style={{ fontSize: 11, padding: '4px 8px', borderColor: '#DC2626', color: '#DC2626' }}
-                onClick={() => remove(entry)} disabled={busy}
-              >
-                ✕ Delete
-              </button>
-            </div>
-          </div>
+        ) : localMaps.map((entry) => (
+          <MapRow
+            key={entry.map_id} entry={entry} busy={busy} opening={opening}
+            onOpen={openEditor} onRemove={remove} onCopied={() => showToast('map_id copied')}
+          />
         ))}
+
+        {!storeError && c2Maps.length > 0 && (
+          <>
+            <div className="flex items-center gap-2" style={{ marginTop: 8 }}>
+              <span style={labelStyle}>C2 MAPS ({c2Maps.length})</span>
+              <span style={{ ...mono, ...ellipsis, flex: 1, fontSize: 10, color: 'var(--text-dim)' }}>
+                {MAPS_DIR}c2/ · synced from the C2, read-only
+              </span>
+            </div>
+            {c2Maps.map((entry) => (
+              <MapRow
+                key={entry.map_id} entry={entry} busy={busy} opening={opening}
+                onOpen={openEditor} onCopied={() => showToast('map_id copied')}
+              />
+            ))}
+          </>
+        )}
       </div>
 
       <WarningModal
@@ -446,6 +473,58 @@ export function MappingWidget({ blocked }) {
         onSave={saveFromEditor}
         onClose={() => { setEditor(null); fetchMaps2d() }}
       />
+    </div>
+  )
+}
+
+// One map: name (main label) + map_id tag, size, actions. onRemove absent = read-only (C2).
+function MapRow({ entry, busy, opening, onOpen, onRemove, onCopied }) {
+  const readOnly = !onRemove
+  return (
+    <div
+      className="flex items-center justify-between"
+      style={{ gap: 8, padding: '5px 8px', border: '1px solid var(--border)', borderRadius: 4, flexShrink: 0 }}
+    >
+      <div style={{ minWidth: 0 }}>
+        <div style={{ ...mono, ...ellipsis, fontSize: 12, color: 'var(--text-h)' }} title={entry.name}>
+          {entry.name || '(no name)'}
+          <MapIdTag mapId={entry.map_id} onCopied={onCopied} />
+        </div>
+        <div style={{ ...mono, ...ellipsis, fontSize: 10, color: 'var(--text-dim)' }}>
+          {entry.width && entry.height ? `${entry.width}×${entry.height} px` : '? px'}
+          {entry.resolution ? ` · ${entry.resolution} m/px` : ''}
+          {entry.width && entry.resolution
+            ? ` · ${(entry.width * entry.resolution).toFixed(1)}×${(entry.height * entry.resolution).toFixed(1)} m` : ''}
+          {' · '}{formatBytes(entry.pngBytes)}
+        </div>
+      </div>
+      <div className="flex" style={{ gap: 6, flexShrink: 0 }}>
+        <button
+          className="btn-icon" style={{ fontSize: 11, padding: '4px 8px' }}
+          onClick={() => onOpen(entry.map_id)} disabled={busy || opening != null}
+          title={readOnly ? 'Open in the map editor (read-only: Save as only)' : 'Open in the map editor (Save / Save as)'}
+        >
+          {opening === entry.map_id ? '⟳ Opening…' : readOnly ? '✎ Open' : '✎ Edit'}
+        </button>
+        <a
+          className="btn-icon"
+          style={{ fontSize: 11, padding: '4px 8px', textDecoration: 'none' }}
+          href={`/api/maps2d/${entry.map_id}/download`}
+          download={`${entry.name || 'map'}_${id8(entry.map_id)}.zip`}
+          title="Zip of the .png + .yaml (named by map_id)"
+        >
+          ⬇ Download
+        </a>
+        {!readOnly && (
+          <button
+            className="btn-icon"
+            style={{ fontSize: 11, padding: '4px 8px', borderColor: '#DC2626', color: '#DC2626' }}
+            onClick={() => onRemove(entry)} disabled={busy}
+          >
+            ✕ Delete
+          </button>
+        )}
+      </div>
     </div>
   )
 }

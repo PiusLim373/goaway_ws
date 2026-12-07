@@ -7,9 +7,10 @@ yasmin's /execute_route. Same shape as localization_manager, which gates /map_lo
 /lichtblick_initialpose in front of nav2.
 
 ROUTES. A plan is a flat waypoint list that may cross maps. A map_switch waypoint (msw) whose
-new_map_name differs from its map_name is where the robot relocalizes into the next map, so
+new_map_id differs from its map_id is where the robot relocalizes into the next map, so
 the route is cut there: that segment ends on the msw with end_action map_switching, and the
-next starts with the msw's copy in the new map (new_map_name, new_map_pose). An msw naming
+next starts with the msw's copy in the new map (new_map_id, new_map_pose). Maps are named by
+map_id (uuid); messages show 'name (id8)'. An msw naming
 its own map is a plain pass-through. The last segment ends idle.
 
 WHY A SEPARATE NODE. The checks are about the plan rather than about navigation: does it
@@ -18,14 +19,14 @@ robot free to accept work at all. Keeping them here leaves yasmin owning only go
 dispatch, and gives later per-plan behaviour (end actions, a plan store) somewhere to live
 that is not the FSM.
 
-WHY THE CHECK IS DUPLICATED IN YASMIN. This reads quadruped_main_status, which is a 200 ms
+WHY THE CHECK IS DUPLICATED IN YASMIN. This reads robot_main_status, which is a 200 ms
 mirror of /yasmin_state, so it can be one tick stale. yasmin re-checks its own state
 authoritatively; this one exists to give the operator a good reason string, and to catch the
 one case yasmin cannot see -- `paused` is overlaid by quadruped_controller and never appears
 on /yasmin_state, so a plan sent while someone is hand-driving the robot would otherwise slip
 straight through.
 
-THIS NODE NEVER PUBLISHES /curr_navplan. quadruped_main_status mirrors that topic's last
+THIS NODE NEVER PUBLISHES /curr_navplan. robot_main_status mirrors that topic's last
 message, so publishing a refused plan would overwrite the status of the plan that is actually
 running. A refusal is answered on the service alone; yasmin is the topic's only writer, from
 admission (`accepted`) onward.
@@ -33,8 +34,6 @@ admission (`accepted`) onward.
 
 import copy
 import json
-import os
-import re
 import threading
 
 import rclpy
@@ -43,21 +42,18 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
-from htxgrrt_msgs.msg import QuadrupedMainStatus, Route, RouteSegment, Waypoint
+from htxgrrt_msgs.msg import RobotMainStatus, Route, RouteSegment, Waypoint
 from htxgrrt_msgs.srv import NavigationPlanTrigger, RouteTrigger
+from map_manager.map_store import is_map_id, MapStore
 
 # States in which the robot is free to take on a new plan. Everything else is either busy
 # (navigating), not ready (unlocalized), handed to the operator (paused), or broken (error).
 # The operator is expected to cancel and wait for `canceled` before sending the next plan.
 ACCEPTING_STATES = frozenset({
-    QuadrupedMainStatus.IDLE,
-    QuadrupedMainStatus.CANCELED,
-    QuadrupedMainStatus.NAVIGATION_FAILED,
+    RobotMainStatus.IDLE,
+    RobotMainStatus.CANCELED,
+    RobotMainStatus.NAVIGATION_FAILED,
 })
-
-# Same rule as localization_manager's: map names become file paths, so no dot or slash.
-MAP_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
-
 
 def pose_unset(pose):
     """True for a pose the sender left out.
@@ -75,49 +71,53 @@ def pose_unset(pose):
 
 def switches_map(wp):
     """An msw that changes map. One naming its own map is a plain pass-through."""
-    return wp.type == Waypoint.MAP_SWITCH and wp.new_map_name != wp.map_name
+    return wp.type == Waypoint.MAP_SWITCH and wp.new_map_id != wp.map_id
 
 
-def _check_map(name, map_exists):
-    if not MAP_NAME_RE.match(name):
-        return f"'{name}' is not a valid map name"
-    if not map_exists(name):
-        return f"map '{name}' does not exist"
+def _quoted(map_id):
+    return f"'{map_id}'"
+
+
+def _check_map(map_id, map_exists, label):
+    if not is_map_id(map_id):
+        return f"'{map_id}' is not a map_id"
+    if not map_exists(map_id):
+        return f'map {label(map_id)} does not exist'
     return None
 
 
-def check_waypoints(waypoints, current_map, map_exists):
+def check_waypoints(waypoints, current_map, map_exists, label=_quoted):
     """Returns None if the waypoints make a valid route from current_map, else the reason.
 
     Walks the list tracking the map the robot will be on. Only a switching msw changes it,
-    so every waypoint must name that map.
+    so every waypoint must name that map. label(map_id) renders a map for the message.
     """
     cur = current_map
     for i, wp in enumerate(waypoints):
         where = f'waypoint {i} (id {wp.id})'
-        reason = _check_map(wp.map_name, map_exists)
+        reason = _check_map(wp.map_id, map_exists, label)
         if reason is not None:
             return f'{where}: {reason}'
-        if i == 0 and wp.map_name != cur:
-            return (f"plan starts on map '{wp.map_name}' but the robot is localized on "
-                    f"'{cur}'")
-        if wp.map_name != cur:
-            return (f"{where} is on map '{wp.map_name}' but the robot will be on '{cur}'; "
-                    f'a map change needs a map_switch waypoint before it')
+        if i == 0 and wp.map_id != cur:
+            return (f'plan starts on map {label(wp.map_id)} but the robot is localized on '
+                    f'{label(cur)}')
+        if wp.map_id != cur:
+            return (f'{where} is on map {label(wp.map_id)} but the robot will be on '
+                    f'{label(cur)}; a map change needs a map_switch waypoint before it')
         if wp.type != Waypoint.MAP_SWITCH:
             continue
 
-        if not wp.new_map_name:
-            return f'{where}: map_switch waypoint has no new_map_name'
-        reason = _check_map(wp.new_map_name, map_exists)
+        if not wp.new_map_id:
+            return f'{where}: map_switch waypoint has no new_map_id'
+        reason = _check_map(wp.new_map_id, map_exists, label)
         if reason is not None:
-            return f'{where}: new_map_name {reason}'
+            return f'{where}: new_map_id {reason}'
         if pose_unset(wp.new_map_pose):
             return f'{where}: map_switch waypoint has no new_map_pose'
-        if i + 1 < len(waypoints) and waypoints[i + 1].map_name != wp.new_map_name:
-            return (f"{where} switches to '{wp.new_map_name}' but the next waypoint is on "
-                    f"'{waypoints[i + 1].map_name}'")
-        cur = wp.new_map_name
+        if i + 1 < len(waypoints) and waypoints[i + 1].map_id != wp.new_map_id:
+            return (f'{where} switches to {label(wp.new_map_id)} but the next waypoint is on '
+                    f'{label(waypoints[i + 1].map_id)}')
+        cur = wp.new_map_id
     return None
 
 
@@ -133,7 +133,7 @@ def build_route(waypoints):
         route.route_segments.append(segment)
         # The same spot in the new map: yasmin relocalizes onto it, then drives on from it.
         arrival = copy.deepcopy(wp)
-        arrival.map_name = wp.new_map_name
+        arrival.map_id = wp.new_map_id
         arrival.pose = copy.deepcopy(wp.new_map_pose)
         segment = RouteSegment(waypoints=[arrival])
     segment.end_action = RouteSegment.IDLE
@@ -147,11 +147,12 @@ class NavplanProcessorNode(Node):
         super().__init__('navplan_processor')
 
         self.declare_parameter('service_timeout_sec', 10.0)
-        # Root of the map store, same convention as localization_manager: 2D maps in png/.
+        # Root of the map store (map_store: png/ local maps, c2/ maps synced from the C2).
         self.declare_parameter('maps_dir', '~/.htxgrrt/maps')
         # mapping_manager's latched JSON status; empty = no mapping gate
         self.declare_parameter('mapping_status_topic', '/mapping_manager/status')
 
+        self._store = MapStore(str(self._param('maps_dir')))
         self._lock = threading.Lock()
         self._status = None
         self._mapping = False   # a slam_toolbox session is running
@@ -164,7 +165,7 @@ class NavplanProcessorNode(Node):
         self._aux_group = ReentrantCallbackGroup()
 
         self.create_subscription(
-            QuadrupedMainStatus, '/quadruped_main_status', self._status_cb, 10,
+            RobotMainStatus, '/robot_main_status', self._status_cb, 10,
             callback_group=self._aux_group)
 
         mapping_topic = str(self._param('mapping_status_topic'))
@@ -188,10 +189,6 @@ class NavplanProcessorNode(Node):
 
     def _param(self, name):
         return self.get_parameter(name).value
-
-    def _map_exists(self, name):
-        maps_dir = os.path.expanduser(str(self._param('maps_dir')))
-        return os.path.isfile(os.path.join(maps_dir, 'png', f'{name}.yaml'))
 
     def _status_cb(self, msg):
         with self._lock:
@@ -240,19 +237,20 @@ class NavplanProcessorNode(Node):
         if mapping:
             return 'a mapping session is running; save or stop it first'
         if status is None:
-            return 'no quadruped_main_status yet; is goaway_quadruped_controller running?'
+            return 'no robot_main_status yet; is goaway_quadruped_controller running?'
 
-        if not status.current_map:
+        if not status.current_map_id:
             return 'no map is loaded'
 
-        if status.localization_status != QuadrupedMainStatus.LOCALIZED:
+        if status.localization_status != RobotMainStatus.LOCALIZED:
             return f"robot is not localized (localization_status '{status.localization_status}')"
 
         if status.navigation_state not in ACCEPTING_STATES:
             return (f"robot is '{status.navigation_state}'; cancel the current goal and wait "
-                    f"for '{QuadrupedMainStatus.CANCELED}' first")
+                    f"for '{RobotMainStatus.CANCELED}' first")
 
-        return check_waypoints(plan.waypoints, status.current_map, self._map_exists)
+        return check_waypoints(plan.waypoints, status.current_map_id, self._store.exists,
+                               self._store.label)
 
     # -- /navigation_plan ------------------------------------------------------
 
@@ -297,7 +295,7 @@ def main():
     rclpy.init()
     node = NavplanProcessorNode()
     # 3 threads: the inbound service blocks on the /execute_route response, which needs the
-    # client callback delivered underneath it, with /quadruped_main_status still flowing.
+    # client callback delivered underneath it, with /robot_main_status still flowing.
     executor = MultiThreadedExecutor(num_threads=3)
     executor.add_node(node)
     try:

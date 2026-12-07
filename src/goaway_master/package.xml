@@ -45,6 +45,8 @@
   <exec_depend>localization_manager</exec_depend>
   <exec_depend>navplan_processor</exec_depend>
   <exec_depend>goaway_yasmin</exec_depend>
+  <exec_depend>map_manager</exec_depend>
+  <exec_depend>htxgrrt_robot_agent</exec_depend>
 
   <test_depend>ament_lint_auto</test_depend>
   <test_depend>ament_lint_common</test_depend>

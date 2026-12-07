@@ -138,7 +138,7 @@ function CrosshairIcon() {
 export function RobotCard({
   live, status, robot, segmentText, isPaused, busy, cancelOff, result,
   onRobotMap, robotMapKnown, onLocate,
-  reloc, posePin, mapName, mapMismatch, locFault, relocBlocked,
+  reloc, posePin, mapName, mapLabel = (id) => id, mapMismatch, locFault, relocBlocked,
   onRelocStart, onRelocCancel, onRelocSend, onPause, onCancel,
 }) {
   const [hover, setHover] = useState(false)
@@ -147,7 +147,7 @@ export function RobotCard({
 
   const navState = status?.navigation_state ?? ''
   const locStatus = status?.localization_status ?? ''
-  const robotMap = status?.current_map ?? ''
+  const robotMap = status?.current_map_id ?? ''   // a map_id; mapLabel gives its name
   const planStatus = status?.current_navplan_status ?? ''
   const pose = live && robot?.position ? robot : null
 
@@ -180,7 +180,12 @@ export function RobotCard({
               opacity: open ? 1 : 0, transform: open ? 'none' : 'translateY(8px)',
             }}
           >
-            <Row label="MAP" value={live ? robotMap : ''} />
+            <Row label="MAP" value={live && robotMap ? `${mapLabel(robotMap)} · ${robotMap.slice(0, 8)}` : ''} />
+            <Row
+              label="PROGRESS"
+              value={live && status?.navplan_waypoint_index >= 0
+                ? `waypoint ${status.navplan_waypoint_index + 1} / ${status.navplan_waypoint_count}` : ''}
+            />
             <Row label="LOCALIZATION" value={live ? locStatus : ''} tone={LOC_TONE[locStatus]} />
             <Row
               label="NAVPLAN"
@@ -194,7 +199,7 @@ export function RobotCard({
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 8px 2px 12px' }}>
         <span
-          title={live ? 'Live' : 'No /quadruped_main_status'}
+          title={live ? 'Live' : 'No /robot_main_status'}
           style={{
             width: 7, height: 7, borderRadius: '50%', flexShrink: 0,
             background: live ? TONE.ok : 'var(--border)',
@@ -224,7 +229,7 @@ export function RobotCard({
         </button>
         <button
           className="btn-icon"
-          title={robotMapKnown ? `Show the robot on ${robotMap}` : 'The robot has no map loaded'}
+          title={robotMapKnown ? `Show the robot on ${mapLabel(robotMap)}` : 'The robot has no map loaded'}
           aria-label="Show the robot"
           disabled={!robotMapKnown}
           onClick={onLocate}
@@ -259,7 +264,7 @@ export function RobotCard({
               RELOCALIZE
             </span>
             <span style={{ fontSize: 11, color: 'var(--text-dim)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              on “{mapName}”{mapMismatch ? ', loads it on the robot' : ''}
+              on “{mapLabel(mapName)}”{mapMismatch ? ', loads it on the robot' : ''}
             </span>
           </div>
           <div className="val-mono" style={{ fontSize: 12, color: posePin ? 'var(--text-h)' : 'var(--text-dim)' }}>

@@ -1,0 +1,42 @@
+from htxgrrt_msgs.msg import RouteSegment, Waypoint
+from navplan_processor.navplan_processor_node import build_route, check_waypoints
+
+A = '11111111-1111-4111-8111-111111111111'
+B = '22222222-2222-4222-8222-222222222222'
+
+
+def wp(i, map_id, kind=Waypoint.SIMPLE, new_map_id='', x=1.0):
+    w = Waypoint(id=i, map_id=map_id, type=kind, new_map_id=new_map_id)
+    w.pose.position.x = x
+    w.pose.orientation.w = 1.0
+    if new_map_id:
+        w.new_map_pose.position.x = 5.0
+        w.new_map_pose.orientation.w = 1.0
+    return w
+
+
+def exists(map_id):
+    return map_id in (A, B)
+
+
+def test_two_map_route():
+    plan = [wp(1, A), wp(2, A, Waypoint.MAP_SWITCH, B), wp(3, B)]
+    assert check_waypoints(plan, A, exists) is None
+    route = build_route(plan)
+    assert [s.end_action for s in route.route_segments] == [
+        RouteSegment.MAP_SWITCHING, RouteSegment.IDLE]
+    arrival = route.route_segments[1].waypoints[0]
+    assert arrival.map_id == B and arrival.pose.position.x == 5.0
+
+
+def test_rejects():
+    assert 'localized on' in check_waypoints([wp(1, B)], A, exists)
+    assert 'not a map_id' in check_waypoints([wp(1, 'lvl1')], A, exists)
+    missing = '33333333-3333-4333-8333-333333333333'
+    assert 'does not exist' in check_waypoints([wp(1, missing)], missing, exists)
+    assert 'map_switch waypoint' in check_waypoints([wp(1, A), wp(2, B)], A, exists)
+
+
+def test_label_in_messages():
+    reason = check_waypoints([wp(1, B)], A, exists, label=lambda m: f'name-{m[:4]}')
+    assert 'name-2222' in reason and 'name-1111' in reason

@@ -21,7 +21,8 @@
 #include <unitree_go/msg/sport_mode_state.hpp>
 
 #include "htxgrrt_msgs/msg/navigation_plan.hpp"
-#include "htxgrrt_msgs/msg/quadruped_main_status.hpp"
+#include "htxgrrt_msgs/msg/navigation_plan_progress.hpp"
+#include "htxgrrt_msgs/msg/robot_main_status.hpp"
 #include "htxgrrt_msgs/srv/string_trigger.hpp"
 #include "goaway_quadruped_controller/api_client.hpp"
 
@@ -37,7 +38,7 @@ namespace goaway_quadruped_controller
 //     balance stand), never upright or mapping; auto-pause when the robot stops walking
 //   - ~/quadruped_cmd: stand/walk/damp... for whichever locomotion is active, kicks (HTX),
 //     use_htx / use_unitree to switch locomotion through Unitree's motion switcher
-//   - quadruped_main_status (incl. goaway_yasmin / localization_manager mirrors), joint_states
+//   - robot_main_status (incl. goaway_yasmin / localization_manager mirrors), joint_states
 class QuadrupedController : public rclcpp::Node
 {
 public:
@@ -45,7 +46,7 @@ public:
   ~QuadrupedController() override;
 
 private:
-  using Status = htxgrrt_msgs::msg::QuadrupedMainStatus;
+  using Status = htxgrrt_msgs::msg::RobotMainStatus;
   using StringTrigger = htxgrrt_msgs::srv::StringTrigger;
 
   // Inputs
@@ -120,10 +121,15 @@ private:
   bool paused_{true};   // starts paused: the UI drives, unpause hands the robot to nav
   rclcpp::Time not_drivable_since_{0, 0, RCL_ROS_TIME};   // unpaused, nav can't drive
   bool not_drivable_{false};
-  // Mirrored for quadruped_main_status. navigation_state = paused ? PAUSED : this.
-  std::string yasmin_state_{Status::UNLOCALIZED};
+  // Mirrored for robot_main_status. navigation_state = paused ? PAUSED : this.
+  std::string yasmin_state_{Status::INITIALIZING};
   std::string localization_status_{Status::NOT_STARTED};
-  std::string current_map_;
+  std::string current_map_;   // map_id
+  std::string c2_status_;      // robot_agent's /c2_status
+  std::string graph_maps_hash_;
+  int64_t progress_navplan_id_{0};   // /curr_navplan_progress
+  int32_t progress_index_{-1};
+  int32_t progress_count_{0};
   int64_t current_navplan_id_{0};
   std::string current_navplan_status_;
   geometry_msgs::msg::Pose pose_;   // /amcl_pose (map frame)
@@ -169,6 +175,10 @@ private:
   rclcpp::Subscription<htxgrrt_msgs::msg::NavigationPlan>::SharedPtr curr_navplan_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr amcl_pose_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr mapping_status_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr c2_status_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr graph_maps_hash_sub_;
+  rclcpp::Subscription<htxgrrt_msgs::msg::NavigationPlanProgress>::SharedPtr progress_sub_;
+  htxgrrt_msgs::msg::RobotInfo robot_info_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr consolidated_pub_;
   rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_state_pub_;
   rclcpp::Publisher<Status>::SharedPtr main_status_pub_;

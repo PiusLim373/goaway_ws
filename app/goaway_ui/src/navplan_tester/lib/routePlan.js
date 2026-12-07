@@ -3,7 +3,7 @@
 // A map switch is two map_switch rows on different maps, linked to each other and kept next
 // to each other: the first is where the robot stops on its map, the second where it
 // relocalizes on the next. They collapse into the single map_switch waypoint a navplan
-// carries, with the second row as its new_map_name / new_map_pose.
+// carries, with the second row as its new_map_id / new_map_pose. row.map is a map_id.
 import { yawToQuaternion } from './quat'
 
 // No POIs on goaway
@@ -147,7 +147,7 @@ export const defaultName = (row, step) => `${TYPE_LABEL[row.type]} ${step}`
 
 /**
  * htxgrrt_msgs/Waypoint[] for the route. A pair becomes one map_switch waypoint carrying its
- * second row as new_map_name / new_map_pose; ids are list steps, so the backend's error
+ * second row as new_map_id / new_map_pose; ids are list steps, so the backend's error
  * messages point at the same rows the list shows.
  */
 export function buildWaypoints(rows) {
@@ -158,17 +158,19 @@ export function buildWaypoints(rows) {
     out.push({
       id: i + 1,
       name: row.label || defaultName(row, i + 1),
-      map_name: row.map,
+      map_id: row.map,
       type: row.type,
       pose: poseOf(row),
-      new_map_name: partner ? partner.map : '',
+      new_map_id: partner ? partner.map : '',
       new_map_pose: partner ? poseOf(partner) : IDENTITY,
     })
   })
   return out
 }
 
-const validRow = (r) => r && typeof r.id === 'string' && typeof r.map === 'string'
+// map must be a map_id: rows saved before maps had ids are dropped.
+const MAP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+const validRow = (r) => r && typeof r.id === 'string' && typeof r.map === 'string' && MAP_ID_RE.test(r.map)
   && TYPES.includes(r.type) && Number.isFinite(r.x) && Number.isFinite(r.y)
 
 export function loadRows() {

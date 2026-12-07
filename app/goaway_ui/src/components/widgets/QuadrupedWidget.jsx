@@ -23,7 +23,7 @@ const UPRIGHT_SPEED = { x: 0.3, y: 0.2, yaw: 0.7 }
 const MODE_SERVICE_CMD = { 1: 'stand_down', 2: 'stand_up', 3: 'balance_stand', 4: 'upright_walk' }
 const MODE_NEIGHBOURS = { 1: [2], 2: [1, 3, 4], 3: [2], 4: [2] }
 
-// Real robot_mode string (from quadruped_main_status) -> GearShift's numeric mode id.
+// Real robot_mode string (from robot_main_status) -> GearShift's numeric mode id.
 // Both locomotions report these (HTX: Damping -> damping, JointLock -> joint_lock,
 // Velocity -> balance_stand). "locomotion" is a transitional state seen during *any*
 // Unitree mode switch (not just entering walk), so it's deliberately not mapped here.
@@ -225,7 +225,7 @@ function SafetyBar({ off, onToggle, obstacle }) {
   )
 }
 
-// status / statusActive: quadruped_main_status, subscribed once in App.
+// status / statusActive: robot_main_status, subscribed once in App.
 // blocked / onPause: while unpaused, navigation owns the robot.
 // showSkills false (Mapping page): no HTX skill row, the joystick gets the room.
 export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPause, showSkills = true }) {

@@ -5,6 +5,7 @@ import fs from 'fs'
 import os from 'os'
 import https from 'https'
 import archiver from 'archiver'
+import crypto from 'crypto'
 import multer from 'multer'
 import { fileURLToPath } from 'url'
 
@@ -63,19 +64,25 @@ app.post('/api/system/reboot/:target', (req, res) => {
 })
 
 // ---------------------------------------------------------------------------
-// 2D maps, /api/maps2d (the C2 reads the same routes and store)
+// 2D maps, /api/maps2d (the C2 reads the same routes and store). Keyed by map_id (a uuid);
+// the display name lives in the yaml, and names may repeat. Same layout as
+// map_manager/map_store.py:
 //
-//   <MAPS_DIR>/png/<name>.png + .yaml    what map_server / AMCL / C2 load; the editor writes here
-//   <MAPS_DIR>/slam/<name>.*             mapping_manager's untouched copy + slam_toolbox pose graph
+//   <MAPS_DIR>/png/<map_id>.png + .yaml   local maps: map_server / AMCL / C2; the editor writes here
+//   <MAPS_DIR>/slam/<map_id>.*            mapping_manager's untouched copy + slam_toolbox pose graph
+//   <MAPS_DIR>/c2/<map_id>.png + .yaml    maps synced from the C2: read-only here
 
 const MAPS_DIR = process.env.GOAWAY_MAPS_DIR || path.join(os.homedir(), '.htxgrrt', 'maps')
 const PNG_DIR = path.join(MAPS_DIR, 'png')
 const SLAM_DIR = path.join(MAPS_DIR, 'slam')
+const C2_DIR = path.join(MAPS_DIR, 'c2')
 // Not created here: an unmounted store (goaway_ui compose) must not look like an empty one.
 console.log(`[ui_backend] map store ${MAPS_DIR}`
   + (fs.existsSync(MAPS_DIR) ? '' : ' NOT FOUND: mount it (goaway_ui-compose.yaml)'))
 
-// Bare names only: this regex is the whole path-traversal defence (extensions added here).
+// A map_id is the only thing ever used as a file name: this regex is the path-traversal defence.
+const MAP_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+// Display names (same rule as mapping_manager)
 const MAP_NAME_RE = /^[A-Za-z0-9_]+$/
 const SLAM_EXTS = ['png', 'yaml', 'posegraph', 'data']
 
@@ -89,8 +96,7 @@ const mapsUpload = multer({
   limits: { fileSize: 256 * 1024 * 1024 },
 })
 
-const png2dPath = (name) => path.join(PNG_DIR, `${name}.png`)
-const yaml2dPath = (name) => path.join(PNG_DIR, `${name}.yaml`)
+const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, 'Z')
 
 // Flat `key: value` + `origin: [x, y, yaw]` + # comments: all a map yaml holds.
 function parseMapYaml(text) {
@@ -117,17 +123,20 @@ function parseMapYaml(text) {
   return out
 }
 
-// `image` always names <name>.png, so the pair stays self-consistent.
-function writeMapYaml({ name, resolution, origin }) {
+// Same text as map_store.map_yaml_text: `image` always names <map_id>.png; name quoted.
+function writeMapYaml({ mapId, name, createdAt, resolution, origin }) {
   const [ox, oy, oyaw] = origin
   return [
-    `image: ${name}.png`,
+    `image: ${mapId}.png`,
     'mode: trinary',
     `resolution: ${resolution}`,
     `origin: [${ox}, ${oy}, ${oyaw}]`,
     'negate: 0',
     `occupied_thresh: ${MAP_OCCUPIED_THRESH}`,
     `free_thresh: ${MAP_FREE_THRESH}`,
+    `map_id: ${mapId}`,
+    `name: '${name}'`,
+    `created_at: '${createdAt}'`,
   ].join('\n') + '\n'
 }
 
@@ -153,21 +162,38 @@ function readPngSize(filePath) {
   }
 }
 
+// { dir, source } holding the map, or null. c2/ first: its ids come from the C2.
+function locateMap(mapId) {
+  if (!MAP_ID_RE.test(mapId)) return null
+  for (const [dir, source] of [[C2_DIR, 'c2'], [PNG_DIR, 'local']]) {
+    if (fs.existsSync(path.join(dir, `${mapId}.png`)) && fs.existsSync(path.join(dir, `${mapId}.yaml`))) {
+      return { dir, source }
+    }
+  }
+  return null
+}
+
+const localPng = (mapId) => path.join(PNG_DIR, `${mapId}.png`)
+const localYaml = (mapId) => path.join(PNG_DIR, `${mapId}.yaml`)
+
 // A map is the pair: half of one is not listed (map_server can't load it).
-function readMap2d(name) {
-  const pngPath = png2dPath(name)
-  const yamlPath = yaml2dPath(name)
-  if (!fs.existsSync(pngPath) || !fs.existsSync(yamlPath)) return null
+function readMap2d(mapId) {
+  const loc = locateMap(mapId)
+  if (!loc) return null
+  const pngPath = path.join(loc.dir, `${mapId}.png`)
   let meta
   try {
-    meta = parseMapYaml(fs.readFileSync(yamlPath, 'utf-8'))
+    meta = parseMapYaml(fs.readFileSync(path.join(loc.dir, `${mapId}.yaml`), 'utf-8'))
   } catch {
     return null
   }
   const size = readPngSize(pngPath)
   const stat = fs.statSync(pngPath)
   return {
-    name,
+    map_id: mapId,
+    name: typeof meta.name === 'string' || typeof meta.name === 'number' ? String(meta.name) : '',
+    source: loc.source,
+    created_at: typeof meta.created_at === 'string' ? meta.created_at : null,
     pngBytes: stat.size,
     mtime: stat.mtime.toISOString(),
     width: size?.width ?? null,
@@ -175,8 +201,30 @@ function readMap2d(name) {
     resolution: typeof meta.resolution === 'number' ? meta.resolution : null,
     origin: Array.isArray(meta.origin) ? meta.origin : null,
     // slam_toolbox's pose graph is there (mapped on this robot, not uploaded / Save As)
-    slam: fs.existsSync(path.join(SLAM_DIR, `${name}.posegraph`)),
+    slam: loc.source === 'local' && fs.existsSync(path.join(SLAM_DIR, `${mapId}.posegraph`)),
   }
+}
+
+function listIds(dir) {
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir)
+    .filter((f) => f.endsWith('.png'))
+    .map((f) => f.replace(/\.png$/, ''))
+    .filter((id) => MAP_ID_RE.test(id))
+}
+
+function checkMeta(meta) {
+  return typeof meta?.resolution === 'number' && Array.isArray(meta.origin) && meta.origin.length >= 2
+}
+
+function writeLocalMap(mapId, name, createdAt, pngBuffer, meta) {
+  fs.mkdirSync(PNG_DIR, { recursive: true })
+  writeAtomic(localPng(mapId), pngBuffer)
+  writeAtomic(localYaml(mapId), writeMapYaml({
+    mapId, name, createdAt,
+    resolution: meta.resolution,
+    origin: [meta.origin[0], meta.origin[1], meta.origin[2] ?? 0],
+  }))
 }
 
 app.use('/api/maps2d', cors({
@@ -188,43 +236,47 @@ app.use('/api/maps2d', (_req, res, next) => {
   res.status(503).json({ error: `map store ${MAPS_DIR} not found (not mounted?)` })
 })
 
-// Name-descending: with the YYMMDD_ prefix the newest is on top.
+// Every map: c2/ then local, each newest first (name, then created_at).
 app.get('/api/maps2d', (_req, res) => {
-  if (!fs.existsSync(PNG_DIR)) return res.json([])
-  const names = fs.readdirSync(PNG_DIR)
-    .filter((f) => f.endsWith('.png'))
-    .map((f) => f.replace(/\.png$/, ''))
-    .filter((n) => MAP_NAME_RE.test(n))
-    .sort()
-    .reverse()
-  res.json(names.map(readMap2d).filter(Boolean))
+  const seen = new Set()
+  const out = []
+  for (const dir of [C2_DIR, PNG_DIR]) {
+    const entries = listIds(dir).filter((id) => !seen.has(id)).map(readMap2d).filter(Boolean)
+    entries.forEach((e) => seen.add(e.map_id))
+    entries.sort((a, b) => b.name.localeCompare(a.name) || (b.created_at ?? '').localeCompare(a.created_at ?? ''))
+    out.push(...entries)
+  }
+  res.json(out)
 })
 
-app.get('/api/maps2d/:name/image', (req, res) => {
-  const { name } = req.params
-  if (!MAP_NAME_RE.test(name)) return res.status(400).end()
-  if (!fs.existsSync(png2dPath(name))) return res.status(404).json({ error: 'map not found', name })
+app.get('/api/maps2d/:id/image', (req, res) => {
+  const { id } = req.params
+  if (!MAP_ID_RE.test(id)) return res.status(400).end()
+  const loc = locateMap(id)
+  if (!loc) return res.status(404).json({ error: 'map not found', map_id: id })
   // Inline (no Content-Disposition): the editor loads it into an <img>. Never cached: it is
   // rewritten in place by the editor.
   res.set('Cache-Control', 'no-store')
-  res.sendFile(`${name}.png`, { root: PNG_DIR })
+  res.sendFile(`${id}.png`, { root: loc.dir })
 })
 
-app.get('/api/maps2d/:name/meta', (req, res) => {
-  const { name } = req.params
-  if (!MAP_NAME_RE.test(name)) return res.status(400).end()
-  const entry = readMap2d(name)
-  if (!entry) return res.status(404).json({ error: 'map not found', name })
+app.get('/api/maps2d/:id/meta', (req, res) => {
+  const { id } = req.params
+  if (!MAP_ID_RE.test(id)) return res.status(400).end()
+  const entry = readMap2d(id)
+  if (!entry) return res.status(404).json({ error: 'map not found', map_id: id })
   res.json(entry)
 })
 
-// Zipped: a 2D map is the pair.
-app.get('/api/maps2d/:name/download', (req, res) => {
-  const { name } = req.params
-  if (!MAP_NAME_RE.test(name)) return res.status(400).end()
-  if (!readMap2d(name)) return res.status(404).json({ error: 'map not found', name })
+// Zipped pair, files named by map_id (the identity travels with it).
+app.get('/api/maps2d/:id/download', (req, res) => {
+  const { id } = req.params
+  if (!MAP_ID_RE.test(id)) return res.status(400).end()
+  const entry = readMap2d(id)
+  if (!entry) return res.status(404).json({ error: 'map not found', map_id: id })
+  const loc = locateMap(id)
 
-  res.set('Content-Disposition', `attachment; filename="${name}_map.zip"`)
+  res.set('Content-Disposition', `attachment; filename="${entry.name || 'map'}_${id.slice(0, 8)}.zip"`)
   res.set('Content-Type', 'application/zip')
   const archive = archiver('zip')
   archive.on('warning', (err) => console.warn('[ui_backend] archiver warning:', err))
@@ -233,12 +285,14 @@ app.get('/api/maps2d/:name/download', (req, res) => {
     res.end()
   })
   archive.pipe(res)
-  archive.file(png2dPath(name), { name: `${name}.png` })
-  archive.file(yaml2dPath(name), { name: `${name}.yaml` })
+  archive.file(path.join(loc.dir, `${id}.png`), { name: `${id}.png` })
+  archive.file(path.join(loc.dir, `${id}.yaml`), { name: `${id}.yaml` })
   archive.finalize()
 })
 
-// Upload a png + yaml pair (same base name). The yaml is rewritten in our format.
+// Upload a png + yaml pair (same base name) into png/. Keeps the yaml's map_id when it has a
+// valid one (same id = same map, so it replaces it); a new one otherwise. The name comes from
+// the yaml, else the file name. The yaml is rewritten in our format.
 app.post('/api/maps2d', mapsUpload.fields([{ name: 'png', maxCount: 1 }, { name: 'yaml', maxCount: 1 }]),
   (req, res) => {
     const png = req.files?.png?.[0]
@@ -246,39 +300,63 @@ app.post('/api/maps2d', mapsUpload.fields([{ name: 'png', maxCount: 1 }, { name:
     if (!png || !yaml) {
       return res.status(400).json({ error: 'both a .png and a .yaml file are required' })
     }
-    const pngName = png.originalname.replace(/\.png$/i, '')
-    const yamlName = yaml.originalname.replace(/\.ya?ml$/i, '')
-    if (pngName !== yamlName) {
+    const pngBase = png.originalname.replace(/\.png$/i, '')
+    const yamlBase = yaml.originalname.replace(/\.ya?ml$/i, '')
+    if (pngBase !== yamlBase) {
       return res.status(400).json({
         error: `filenames must match: got ${png.originalname} and ${yaml.originalname}`,
       })
-    }
-    if (!MAP_NAME_RE.test(pngName)) {
-      return res.status(400).json({ error: 'map name must match [A-Za-z0-9_]+' })
     }
     if (png.buffer.toString('ascii', 1, 4) !== 'PNG') {
       return res.status(400).json({ error: `${png.originalname} is not a PNG` })
     }
     // Checked before writing: without these the map loads at the wrong scale / place.
     const meta = parseMapYaml(yaml.buffer.toString('utf-8'))
-    if (typeof meta.resolution !== 'number' || !Array.isArray(meta.origin) || meta.origin.length < 2) {
+    if (!checkMeta(meta)) {
       return res.status(400).json({ error: 'yaml must contain a numeric resolution and an origin [x, y, yaw]' })
     }
-
-    fs.mkdirSync(PNG_DIR, { recursive: true })
-    const overwritten = fs.existsSync(png2dPath(pngName))
-    writeAtomic(png2dPath(pngName), png.buffer)
-    writeAtomic(yaml2dPath(pngName), writeMapYaml({
-      name: pngName,
-      resolution: meta.resolution,
-      origin: [meta.origin[0], meta.origin[1], meta.origin[2] ?? 0],
-    }))
-    res.json({ name: pngName, overwritten })
+    const yamlName = meta.name !== undefined ? String(meta.name) : ''
+    const name = MAP_NAME_RE.test(yamlName) ? yamlName : pngBase
+    if (!MAP_NAME_RE.test(name)) {
+      return res.status(400).json({ error: 'map name must match [A-Za-z0-9_]+ (rename the files or set name: in the yaml)' })
+    }
+    const yamlId = typeof meta.map_id === 'string' ? meta.map_id : ''
+    if (yamlId && locateMap(yamlId)?.source === 'c2') {
+      return res.status(409).json({ error: `map ${yamlId} is a C2 map (read-only)` })
+    }
+    const mapId = MAP_ID_RE.test(yamlId) ? yamlId : crypto.randomUUID()
+    const overwritten = fs.existsSync(localPng(mapId))
+    const createdAt = typeof meta.created_at === 'string' ? meta.created_at : nowIso()
+    writeLocalMap(mapId, name, createdAt, png.buffer, meta)
+    res.json({ map_id: mapId, name, overwritten })
   })
 
-// Save from the editor: the PNG blob + meta { resolution, origin }.
-app.post('/api/maps2d/:name', mapsUpload.single('png'), (req, res) => {
-  const { name } = req.params
+// Save from the editor: the PNG blob + meta { resolution, origin }. Same map_id (a local map).
+app.post('/api/maps2d/:id', mapsUpload.single('png'), (req, res) => {
+  const { id } = req.params
+  if (!MAP_ID_RE.test(id)) return res.status(400).json({ error: 'not a map_id' })
+  if (!req.file) return res.status(400).json({ error: 'no png uploaded' })
+  const entry = readMap2d(id)
+  if (!entry) return res.status(404).json({ error: 'map not found', map_id: id })
+  if (entry.source !== 'local') {
+    return res.status(403).json({ error: 'C2 maps are read-only: use Save as' })
+  }
+  let meta
+  try {
+    meta = JSON.parse(req.body?.meta ?? '')
+  } catch {
+    return res.status(400).json({ error: 'meta must be a JSON object' })
+  }
+  if (!checkMeta(meta)) {
+    return res.status(400).json({ error: 'meta needs a numeric resolution and an origin array' })
+  }
+  writeLocalMap(id, entry.name, entry.created_at ?? nowIso(), req.file.buffer, meta)
+  res.json({ map_id: id, name: entry.name, overwritten: true })
+})
+
+// Save as from the editor: a new map_id under body.name (names may repeat).
+app.post('/api/maps2d/:id/save_as', mapsUpload.single('png'), (req, res) => {
+  const name = String(req.body?.name ?? '')
   if (!MAP_NAME_RE.test(name)) {
     return res.status(400).json({ error: 'map name must match [A-Za-z0-9_]+' })
   }
@@ -289,33 +367,29 @@ app.post('/api/maps2d/:name', mapsUpload.single('png'), (req, res) => {
   } catch {
     return res.status(400).json({ error: 'meta must be a JSON object' })
   }
-  if (typeof meta?.resolution !== 'number' || !Array.isArray(meta.origin) || meta.origin.length < 2) {
+  if (!checkMeta(meta)) {
     return res.status(400).json({ error: 'meta needs a numeric resolution and an origin array' })
   }
-
-  fs.mkdirSync(PNG_DIR, { recursive: true })
-  const overwritten = fs.existsSync(png2dPath(name))
-  writeAtomic(png2dPath(name), req.file.buffer)
-  writeAtomic(yaml2dPath(name), writeMapYaml({
-    name,
-    resolution: meta.resolution,
-    origin: [meta.origin[0], meta.origin[1], meta.origin[2] ?? 0],
-  }))
-  res.json({ name, overwritten })
+  const mapId = crypto.randomUUID()
+  writeLocalMap(mapId, name, nowIso(), req.file.buffer, meta)
+  res.json({ map_id: mapId, name, overwritten: false })
 })
 
-// Also removes slam/<name>.* (the pose graph has nothing to come back to without the map).
-app.delete('/api/maps2d/:name', (req, res) => {
-  const { name } = req.params
-  if (!MAP_NAME_RE.test(name)) return res.status(400).end()
-  if (!fs.existsSync(png2dPath(name)) && !fs.existsSync(yaml2dPath(name))) {
-    return res.status(404).json({ error: 'map not found', name })
+// Local maps only. Also removes slam/<map_id>.* (the pose graph has nothing to come back to).
+app.delete('/api/maps2d/:id', (req, res) => {
+  const { id } = req.params
+  if (!MAP_ID_RE.test(id)) return res.status(400).end()
+  if (locateMap(id)?.source === 'c2' && !fs.existsSync(localYaml(id))) {
+    return res.status(403).json({ error: 'C2 maps are read-only' })
+  }
+  if (!fs.existsSync(localPng(id)) && !fs.existsSync(localYaml(id))) {
+    return res.status(404).json({ error: 'map not found', map_id: id })
   }
   // force: a half pair (not listed) can still be cleaned up
-  fs.rmSync(png2dPath(name), { force: true })
-  fs.rmSync(yaml2dPath(name), { force: true })
-  for (const ext of SLAM_EXTS) fs.rmSync(path.join(SLAM_DIR, `${name}.${ext}`), { force: true })
-  res.json({ name, deleted: true })
+  fs.rmSync(localPng(id), { force: true })
+  fs.rmSync(localYaml(id), { force: true })
+  for (const ext of SLAM_EXTS) fs.rmSync(path.join(SLAM_DIR, `${id}.${ext}`), { force: true })
+  res.json({ map_id: id, deleted: true })
 })
 
 if (isProd) {

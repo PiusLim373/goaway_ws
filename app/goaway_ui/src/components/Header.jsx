@@ -50,7 +50,10 @@ const REBOOT_CONFIRM = {
 const POLL_INTERVAL_MS = 1500
 const POLL_TIMEOUT_MS = 180000
 
-export function Header({ connected, battery, theme, onThemeToggle }) {
+// c2Status: RobotMainStatus.c2_status (connecting | connected | bypassed), undefined = no feed.
+const C2_TONE = { connected: '#22C55E', bypassed: '#F59E0B', connecting: '#F87171' }
+
+export function Header({ connected, battery, c2Status, theme, onThemeToggle }) {
   const [time, setTime] = useState(() => new Date())
   const { api: apiPing, ros: rosPing } = usePing(5000)
   // A silent rosbridge is the failure the HTTP figure cannot see, so it colours the readout
@@ -211,6 +214,22 @@ export function Header({ connected, battery, theme, onThemeToggle }) {
           {hh}:{mm}:{ss}
         </span>
 
+        {/* C2 link */}
+        <span
+          style={{
+            fontFamily: 'var(--font-mono)',
+            fontSize: 11,
+            letterSpacing: '0.04em',
+            padding: '1px 6px',
+            borderRadius: 999,
+            color: C2_TONE[c2Status] ?? 'var(--text-dim)',
+            border: `1px solid ${C2_TONE[c2Status] ?? 'var(--border)'}`,
+          }}
+          title={c2Status ? `C2 fleet server: ${c2Status}` : 'No C2 status (robot_agent)'}
+        >
+          C2 {c2Status ? c2Status.toUpperCase() : '--'}
+        </span>
+
         {/* Battery */}
         <span
           style={{
@@ -220,7 +239,7 @@ export function Header({ connected, battery, theme, onThemeToggle }) {
             letterSpacing: '0.04em',
             fontVariantNumeric: 'tabular-nums',
           }}
-          title={battery === undefined ? 'No quadruped_main_status feed' : `Battery ${battery}%`}
+          title={battery === undefined ? 'No robot_main_status feed' : `Battery ${battery}%`}
         >
           🔋 {battery === undefined ? '--' : `${battery}%`}
         </span>

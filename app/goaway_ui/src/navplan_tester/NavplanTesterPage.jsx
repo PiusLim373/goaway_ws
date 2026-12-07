@@ -25,8 +25,8 @@ import { CANVAS_TYPE, SWITCH_TEXT } from './lib/routeStyle'
 import { TONE } from './lib/tone'
 import './tester.css'
 
-const STATUS_TOPIC = '/quadruped_main_status'
-const STATUS_TYPE = 'htxgrrt_msgs/QuadrupedMainStatus'
+const STATUS_TOPIC = '/robot_main_status'
+const STATUS_TYPE = 'htxgrrt_msgs/RobotMainStatus'
 // A scan older than this is treated as lost: no longer drawn, and flagged on the map.
 const SCAN_TIMEOUT_MS = 2000
 
@@ -201,7 +201,8 @@ export function NavplanTesterPage() {
 
   const navState = status?.navigation_state ?? ''
   const locStatus = status?.localization_status ?? ''
-  const robotMap = status?.current_map ?? ''
+  // Maps are keyed by map_id: robotMap, mapName and row.map all hold one; mapLabel shows the name.
+  const robotMap = status?.current_map_id ?? ''
   const isPaused = status?.is_paused ?? true
 
   const robot = useMemo(() => {
@@ -233,17 +234,22 @@ export function NavplanTesterPage() {
   }, [])
 
   const selectedMap = useMemo(
-    () => maps?.find((m) => m.name === mapName) ?? null, [maps, mapName])
+    () => maps?.find((m) => m.map_id === mapName) ?? null, [maps, mapName])
+  // Name for a map_id ('' = none); the id's first 8 chars when the map is unknown here.
+  const mapLabel = useCallback((id) => {
+    if (!id) return ''
+    return maps?.find((m) => m.map_id === id)?.name || id.slice(0, 8)
+  }, [maps])
 
   // A refresh loses the selected map, but the robot still has one loaded. Once both the map
-  // list and the robot's current_map are known, show that map -- once, and only if the
+  // list and the robot's current_map_id are known, show that map -- once, and only if the
   // operator hasn't picked one, so this never overrides a choice. The boot placeholder
   // (goaway_master's startup_map) is not in the store, so it is never restored.
   const restoredMap = useRef(false)
   useEffect(() => {
     if (restoredMap.current || mapName || !maps || !robotMap) return
     restoredMap.current = true
-    if (maps.some((m) => m.name === robotMap)) setMapName(robotMap)
+    if (maps.some((m) => m.map_id === robotMap)) setMapName(robotMap)
   }, [maps, robotMap, mapName])
 
   useEffect(() => {
@@ -251,7 +257,7 @@ export function NavplanTesterPage() {
     let cancelled = false
     const img = new Image()
     img.onload = () => { if (!cancelled) setImage(img) }
-    img.src = `/api/maps2d/${encodeURIComponent(selectedMap.name)}/image`
+    img.src = `/api/maps2d/${encodeURIComponent(selectedMap.map_id)}/image`
     return () => { cancelled = true }
   }, [selectedMap])
 
@@ -593,8 +599,8 @@ export function NavplanTesterPage() {
   const scanHint = !info ? 'select a map to draw on'
     : !scanLive ? 'no /utlidar/scan received'
       : !robotMap ? 'robot has no map loaded'
-        : mapName !== robotMap ? `robot is on “${robotMap}”, not this map`
-          : !robot ? 'no robot pose on /quadruped_main_status'
+        : mapName !== robotMap ? `robot is on “${mapLabel(robotMap)}”, not this map`
+          : !robot ? 'no robot pose on /robot_main_status'
             : null
   const scanOk = scanHint == null
 
@@ -603,9 +609,9 @@ export function NavplanTesterPage() {
     if (!first) return ''
     const all = route?.route_segments ?? []
     const k = all.findIndex((s) => s.waypoints?.[0]?.id === first.id
-      && s.waypoints[0].map_name === first.map_name && s.waypoints.length === segment.waypoints.length)
-    return `${k >= 0 ? `${k + 1}/${all.length} · ` : ''}${first.map_name} · ends ${segment.end_action}`
-  }, [route, segment])
+      && s.waypoints[0].map_id === first.map_id && s.waypoints.length === segment.waypoints.length)
+    return `${k >= 0 ? `${k + 1}/${all.length} · ` : ''}${mapLabel(first.map_id)} · ends ${segment.end_action}`
+  }, [route, segment, mapLabel])
 
   let popover = null
   if (info && reloc !== 'sending') {
@@ -616,7 +622,7 @@ export function NavplanTesterPage() {
         <WaypointPopover
           anchor={toScreenPt(selectedRow)}
           bounds={size}
-          mapName={selectedRow.map}
+          mapName={mapLabel(selectedRow.map)}
           row={selectedRow}
           step={selectedIndex + 1}
           partner={partner}
@@ -639,7 +645,7 @@ export function NavplanTesterPage() {
   const locFault = statusLive && (navState === 'unlocalized' || LOC_FAULTS.has(locStatus))
   // /relocalize refuses while any attempt runs, including one started from Lichtblick.
   const relocBlocked = !info || busy || locStatus === 'pending'
-  const robotMapKnown = Boolean(robotMap && maps?.some((m) => m.name === robotMap))
+  const robotMapKnown = Boolean(robotMap && maps?.some((m) => m.map_id === robotMap))
   // yasmin refuses a cancel during map_switching itself; the reply says why. Also while
   // paused (goaway: an auto-pause keeps the goal), when yasmin answers "nothing to cancel" if
   // there is none.
@@ -677,7 +683,7 @@ export function NavplanTesterPage() {
                   borderBottom: '1px solid var(--border)',
                 }}
               >
-                {row.map}{row.map === robotMap ? ' · robot here' : ''}
+                {mapLabel(row.map)}{row.map === robotMap ? ' · robot here' : ''}
               </div>
             )}
             <div
@@ -918,6 +924,7 @@ export function NavplanTesterPage() {
                 maps={maps}
                 value={mapName}
                 robotMap={robotMap}
+                mapLabel={mapLabel}
                 counts={countByMap}
                 disabled={busy}
                 onChange={selectMap}
@@ -930,7 +937,7 @@ export function NavplanTesterPage() {
                     color: TONE.warn, borderColor: TONE.warn, pointerEvents: 'none',
                   }}
                 >
-                  Robot is on “{robotMap}”. Relocalize here to drive on this map.
+                  Robot is on “{mapLabel(robotMap)}”. Relocalize here to drive on this map.
                 </div>
               )}
             </div>
@@ -951,6 +958,7 @@ export function NavplanTesterPage() {
                 reloc={reloc}
                 posePin={posePin}
                 mapName={mapName}
+                mapLabel={mapLabel}
                 mapMismatch={mapMismatch}
                 locFault={locFault}
                 relocBlocked={relocBlocked}
@@ -995,6 +1003,7 @@ export function NavplanTesterPage() {
         navplanId={confirm?.navplanId}
         waypoints={confirm?.waypoints ?? []}
         robotStart={confirm?.robotStart ?? null}
+        mapLabel={mapLabel}
         onCancel={() => setConfirm(null)}
         onConfirm={handleConfirmSend}
       />

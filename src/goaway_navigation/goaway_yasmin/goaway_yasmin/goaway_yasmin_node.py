@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Navigation state machine for the goaway Go2.
 
+   INITIALIZING --/c2_status connected or bypassed--> UNLOCALIZED   (boot only)
+
 localization_manager decides whether the robot knows where it is, nav2 can drive it, and
 quadruped_controller arbitrates velocity -- this node is what sequences them, and the single
 answer to "what is the robot allowed to do right now".
@@ -36,10 +38,15 @@ localization_manager's /relocalize and drives on from there. A failed switch end
 it never resumes on its own.
 
 Progress is reported on /curr_navplan as accepted / executing / completed / cancelled /
-errored, with the route and the segment under way on /curr_route and /curr_route_segment.
+errored, with the route and the segment under way on /curr_route and /curr_route_segment, and
+the next waypoint (an index into the plan's waypoints) on /curr_navplan_progress.
+
+INITIALIZING is the start state: it waits for the robot agent's C2 handshake (/c2_status
+connected, or bypassed when C2_BYPASS is set), so maps C2 syncs are in place before anything
+localizes. It is only ever entered at boot.
 This node is those topics' only writer, and only for plans it admitted: a refused plan is
 answered on the service alone, so it can never overwrite a running plan in
-quadruped_main_status's mirror.
+robot_main_status's mirror.
 
 /cancel_goal is a Trigger so it can say no: refused during MAP_SWITCHING, where the
 relocalization cannot be interrupted, and "nothing to cancel" with nothing running. A goal
@@ -80,7 +87,8 @@ from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
-from htxgrrt_msgs.msg import NavigationPlan, QuadrupedMainStatus, Route, RouteSegment
+from htxgrrt_msgs.msg import (NavigationPlan, NavigationPlanProgress, RobotMainStatus, Route,
+                              RouteSegment)
 from htxgrrt_msgs.srv import RelocalizeTrigger, RouteTrigger
 from yasmin import Blackboard, State, StateMachine
 from yasmin_ros import set_ros_loggers
@@ -98,7 +106,7 @@ NAV_SERVER_WAIT_SEC = 3.0
 # One /relocalize call covers the map load, the best-effort cloud load and AMCL convergence.
 RELOCALIZE_TIMEOUT_SEC = 60.0
 
-# localization_manager gates on quadruped_main_status, a 200 ms mirror of /yasmin_state. A
+# localization_manager gates on robot_main_status, a 200 ms mirror of /yasmin_state. A
 # /relocalize sent before the mirror catches up is refused as still navigating.
 MIRROR_WAIT_SEC = 2.0
 
@@ -113,9 +121,9 @@ LATCHED = QoSProfile(depth=1,
 # ACCEPTING_STATES; this one is authoritative because it reads the FSM directly rather than
 # quadruped_controller's 200 ms mirror.
 NAVPLAN_ACCEPTING_STATES = frozenset({
-    QuadrupedMainStatus.IDLE,
-    QuadrupedMainStatus.CANCELED,
-    QuadrupedMainStatus.NAVIGATION_FAILED,
+    RobotMainStatus.IDLE,
+    RobotMainStatus.CANCELED,
+    RobotMainStatus.NAVIGATION_FAILED,
 })
 
 
@@ -145,13 +153,21 @@ class NavContext:
         self._active_navplan = None
         # What publish_state last published. The FSM thread is the only writer.
         self._state = ''
-        # quadruped_main_status.navigation_state, the mirror localization_manager gates on.
+        # robot_main_status.navigation_state, the mirror localization_manager gates on.
         self._mirrored_state = ''
         # Lets a blocked state wake immediately on a new goal instead of waiting out its tick.
         self._wake = threading.Event()
 
+        self._c2_status = ''
+
         self.route = None
         self.segment = 0
+        # Plan index of each segment's waypoints[0] (for a later segment: the msw it starts
+        # on), the plan's waypoint count, and the last progress index published.
+        self._seg_starts = []
+        self._wp_count = 0
+        self._route_navplan_id = 0
+        self._progress_index = None
 
         self._state_pub = self.node.create_publisher(String, '/yasmin_state', LATCHED)
 
@@ -160,6 +176,8 @@ class NavContext:
         # would sit in UNLOCALIZED forever if it started after localization succeeded.
         self.node.create_subscription(
             String, '/localization_status', self._localization_status_cb, LATCHED)
+        # robot_agent's handshake state, latched.
+        self.node.create_subscription(String, '/c2_status', self._c2_status_cb, LATCHED)
         self.node.create_subscription(
             PoseStamped, '/lichtblick_navgoal', self._navgoal_cb, 10)
         # A fault monitor publishes this latched, so the same durability argument applies:
@@ -167,7 +185,7 @@ class NavContext:
         self.node.create_subscription(
             String, '/system_error', self._system_error_cb, LATCHED)
         self.node.create_subscription(
-            QuadrupedMainStatus, '/quadruped_main_status', self._main_status_cb, 10)
+            RobotMainStatus, '/robot_main_status', self._main_status_cb, 10)
         self.node.create_service(Trigger, '/cancel_goal', self._cancel_goal_cb)
         # Volatile, matching quadruped_controller's subscription.
         self._navplan_pub = self.node.create_publisher(NavigationPlan, '/curr_navplan', 10)
@@ -175,6 +193,8 @@ class NavContext:
         self._route_pub = self.node.create_publisher(Route, '/curr_route', LATCHED)
         self._segment_pub = self.node.create_publisher(
             RouteSegment, '/curr_route_segment', LATCHED)
+        self._progress_pub = self.node.create_publisher(
+            NavigationPlanProgress, '/curr_navplan_progress', LATCHED)
         # navplan_processor forwards validated routes here.
         self.node.create_service(RouteTrigger, '/execute_route', self._execute_route_cb)
         self._relocalize_cli = self.node.create_client(RelocalizeTrigger, '/relocalize')
@@ -183,8 +203,13 @@ class NavContext:
 
     def _localization_status_cb(self, msg):
         with self._lock:
-            self._localized = (msg.data == QuadrupedMainStatus.LOCALIZED)
-            self._lost = (msg.data == QuadrupedMainStatus.LOCALIZATION_LOST)
+            self._localized = (msg.data == RobotMainStatus.LOCALIZED)
+            self._lost = (msg.data == RobotMainStatus.LOCALIZATION_LOST)
+        self._wake.set()
+
+    def _c2_status_cb(self, msg):
+        with self._lock:
+            self._c2_status = msg.data
         self._wake.set()
 
     def _navgoal_cb(self, msg):
@@ -205,9 +230,9 @@ class NavContext:
         dropped = None
         with self._lock:
             state = self._state
-            if state == QuadrupedMainStatus.MAP_SWITCHING:
+            if state == RobotMainStatus.MAP_SWITCHING:
                 reason = 'switching map; cancel once the next segment is under way'
-            elif state == QuadrupedMainStatus.NAVIGATING or self._active_navplan is not None:
+            elif state == RobotMainStatus.NAVIGATING or self._active_navplan is not None:
                 # Also covers a route taken for dispatch whose NAVIGATING is not published yet.
                 reason = None
                 self._cancel_requested = True
@@ -287,6 +312,14 @@ class NavContext:
         self._wake.wait(TICK_SEC)
         self._wake.clear()
 
+    def c2_ready(self):
+        with self._lock:
+            return self._c2_status in (RobotMainStatus.C2_CONNECTED, RobotMainStatus.C2_BYPASSED)
+
+    def c2_status(self):
+        with self._lock:
+            return self._c2_status
+
     def is_localized(self):
         with self._lock:
             return self._localized
@@ -344,13 +377,50 @@ class NavContext:
     def start_route(self, route):
         self.route = route
         self.segment = 0
+        with self._lock:
+            plan = self._active_navplan
+        self._route_navplan_id = plan.navplan_id if plan is not None else 0
+        # A later segment starts on the copy of the previous one's last waypoint (the msw).
+        starts, start = [], 0
+        for seg in route.route_segments:
+            starts.append(start)
+            start += len(seg.waypoints) - 1
+        self._seg_starts = starts
+        last = route.route_segments[-1]
+        self._wp_count = starts[-1] + len(last.waypoints) if route.route_segments else 0
+        self._progress_index = None
         self._route_pub.publish(route)
 
     def end_route(self, status):
         """Report the plan's final status and forget the route. No-op without a route."""
         self.publish_navplan_status(status)
+        if self.route is not None:
+            self.publish_progress(-1)
         self.route = None
         self.segment = 0
+
+    def publish_progress(self, index):
+        """Publish the next waypoint's plan index (-1 = none), only when it changes."""
+        if index == self._progress_index:
+            return
+        self._progress_index = index
+        self._progress_pub.publish(NavigationPlanProgress(
+            navplan_id=self._route_navplan_id, waypoint_index=index,
+            waypoint_count=self._wp_count))
+
+    def update_progress(self):
+        """Follow nav2's poses-remaining feedback for the segment under way."""
+        if self.route is None or not self._seg_starts:
+            return
+        feedback = self.navigator.getFeedback()
+        remaining = getattr(feedback, 'number_of_poses_remaining', None)
+        if remaining is None:
+            return
+        seg = self.route.route_segments[self.segment]
+        first = 1 if self.segment > 0 else 0
+        sent = len(seg.waypoints) - first
+        done = min(max(sent - int(remaining), 0), sent)
+        self.publish_progress(self._seg_starts[self.segment] + first + done)
 
     def route_continues(self):
         """True when the segment just finished hands over to a map switch."""
@@ -393,18 +463,22 @@ class NavContext:
             self.navigator.goal_handle = prev_handle
             yasmin.YASMIN_LOG_WARN(f'nav2 rejected route segment {index}')
             return 'rejected'
+        # BasicNavigator keeps the last goal's feedback; the old segment's count would show.
+        self.navigator.feedback = None
         yasmin.YASMIN_LOG_INFO(
-            f"route segment {index} on '{segment.waypoints[0].map_name}': "
+            f"route segment {index} on '{segment.waypoints[0].map_id}': "
             f'{len(poses)} waypoints')
+        if index < len(self._seg_starts):
+            self.publish_progress(self._seg_starts[index] + (1 if index > 0 else 0))
         return 'ok'
 
-    def relocalize(self, map_name, pose):
-        """Load map_name and seed pose on it through localization_manager. (ok, message)."""
+    def relocalize(self, map_id, pose):
+        """Load map_id and seed pose on it through localization_manager. (ok, message)."""
         if not self._relocalize_cli.wait_for_service(timeout_sec=NAV_SERVER_WAIT_SEC):
             return False, '/relocalize is not available'
 
         request = RelocalizeTrigger.Request()
-        request.map_name = map_name
+        request.map_id = map_id
         request.initial_pose.header.frame_id = 'map'
         request.initial_pose.header.stamp = self.node.get_clock().now().to_msg()
         # Zero covariance: localization_manager substitutes its default particle spread.
@@ -430,7 +504,7 @@ class NavContext:
         deadline = time.monotonic() + MIRROR_WAIT_SEC
         while rclpy.ok() and time.monotonic() < deadline:
             with self._lock:
-                if self._mirrored_state != QuadrupedMainStatus.NAVIGATING:
+                if self._mirrored_state != RobotMainStatus.NAVIGATING:
                     return
             time.sleep(0.05)
 
@@ -451,6 +525,32 @@ class NavContext:
         return client.wait_for_server(timeout_sec=NAV_SERVER_WAIT_SEC)
 
 
+class InitializingState(State):
+    """Boot: waits for the C2 handshake (or its bypass) before anything localizes."""
+
+    def __init__(self, ctx):
+        super().__init__(['ready'])
+        self.ctx = ctx
+        self.set_description(
+            'Holds until /c2_status reads connected (C2 handshake done, maps synced) or '
+            'bypassed. Entered once, at startup.')
+
+    def execute(self, blackboard: Blackboard) -> str:
+        self.ctx.publish_state(RobotMainStatus.INITIALIZING)
+        last = None
+        while rclpy.ok() and not self.is_canceled():
+            if self.ctx.c2_ready():
+                break
+            status = self.ctx.c2_status()
+            if status != last:
+                yasmin.YASMIN_LOG_INFO(f"waiting for the C2 handshake (c2_status '{status}')")
+                last = status
+            self.ctx.wait_tick()
+        # Goals sent before the handshake are stale.
+        self.ctx.clear_pending_goal()
+        return 'ready'
+
+
 class UnlocalizedState(State):
     """Waits for localization_manager to report a successful fix."""
 
@@ -465,7 +565,7 @@ class UnlocalizedState(State):
         # A route admitted just before localization was lost will never run; report it now
         # rather than on the next IDLE entry.
         self.ctx.clear_pending_goal()
-        self.ctx.publish_state(QuadrupedMainStatus.UNLOCALIZED)
+        self.ctx.publish_state(RobotMainStatus.UNLOCALIZED)
         while rclpy.ok() and not self.is_canceled():
             if self.ctx.is_localized():
                 return 'localized'
@@ -571,7 +671,7 @@ class SystemErrorState(State):
             'arrives meanwhile is dropped.')
 
     def execute(self, blackboard: Blackboard) -> str:
-        self.ctx.publish_state(QuadrupedMainStatus.ERROR)
+        self.ctx.publish_state(RobotMainStatus.ERROR)
         # Same rule as WaitForGoalState: a goal that arrived during the fault is stale.
         self.ctx.clear_pending_goal()
 
@@ -600,7 +700,7 @@ class NavigatingState(State):
             'reason. A route segment ending map_switching hands over to MAP_SWITCHING.')
 
     def execute(self, blackboard: Blackboard) -> str:
-        self.ctx.publish_state(QuadrupedMainStatus.NAVIGATING)
+        self.ctx.publish_state(RobotMainStatus.NAVIGATING)
 
         # Why we cancelled decides the outcome: a cancel caused by lost localization must
         # land in UNLOCALIZED, not CANCELED, even though nav2 reports both as CANCELED.
@@ -657,6 +757,7 @@ class NavigatingState(State):
             # Spins internally with timeout_sec=0.10, so this call IS the loop pace.
             if self.ctx.navigator.isTaskComplete():
                 break
+            self.ctx.update_progress()
 
         result = self.ctx.navigator.getResult()
 
@@ -707,14 +808,14 @@ class MapSwitchingState(State):
             self.ctx.end_route(NavigationPlan.CANCELLED)
             return 'canceled'
 
-        self.ctx.publish_state(QuadrupedMainStatus.MAP_SWITCHING)
+        self.ctx.publish_state(RobotMainStatus.MAP_SWITCHING)
         # Navgoals are not taken here; one left pending would preempt the next segment.
         self.ctx.clear_pending_goal()
 
         target = self.ctx.route.route_segments[self.ctx.segment + 1].waypoints[0]
         self.ctx.wait_not_navigating()
-        yasmin.YASMIN_LOG_INFO(f"Switching to map '{target.map_name}'")
-        ok, message = self.ctx.relocalize(target.map_name, target.pose)
+        yasmin.YASMIN_LOG_INFO(f"Switching to map '{target.map_id}'")
+        ok, message = self.ctx.relocalize(target.map_id, target.pose)
 
         reason = self.ctx.system_error()
         if reason:
@@ -759,14 +860,16 @@ def main():
         'system_error': 'ERROR',
     }
 
+    sm.add_state('INITIALIZING', InitializingState(ctx),
+                 transitions={'ready': 'UNLOCALIZED'})
     sm.add_state('UNLOCALIZED', UnlocalizedState(ctx),
                  transitions={'localized': 'IDLE'})
-    sm.add_state('IDLE', WaitForGoalState(ctx, QuadrupedMainStatus.IDLE),
+    sm.add_state('IDLE', WaitForGoalState(ctx, RobotMainStatus.IDLE),
                  transitions=idle_transitions)
-    sm.add_state('CANCELED', WaitForGoalState(ctx, QuadrupedMainStatus.CANCELED),
+    sm.add_state('CANCELED', WaitForGoalState(ctx, RobotMainStatus.CANCELED),
                  transitions=idle_transitions)
     sm.add_state('NAVIGATION_FAILED',
-                 WaitForGoalState(ctx, QuadrupedMainStatus.NAVIGATION_FAILED),
+                 WaitForGoalState(ctx, RobotMainStatus.NAVIGATION_FAILED),
                  transitions=idle_transitions)
     # Back to IDLE, not to wherever we came from: ERROR is only reachable from states that
     # are already past the localization gate, so IDLE is always a safe landing.
@@ -793,7 +896,7 @@ def main():
                      'localization_lost': 'UNLOCALIZED',
                      'system_error': 'ERROR',
                  })
-    sm.set_start_state('UNLOCALIZED')
+    sm.set_start_state('INITIALIZING')
 
     YasminViewerPub(sm, 'GOAWAY_NAV')
 

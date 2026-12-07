@@ -22,6 +22,7 @@
   <exec_depend>lifecycle_msgs</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>
   <exec_depend>htxgrrt_msgs</exec_depend>
+  <exec_depend>map_manager</exec_depend>
   <exec_depend>slam_toolbox</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-pil</exec_depend>

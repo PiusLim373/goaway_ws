@@ -9,11 +9,15 @@ const deg = (q) => `${degFromYaw(quaternionToYaw(q)).toFixed(0)}°`
 // and the whole point of confirming here is seeing the actual numbers before they leave.
 // Shows the htxgrrt_msgs/Waypoint list exactly as it will be sent.
 // `extra` (optional) sits at the left of the buttons, for a page's own send-time options.
-export function ConfirmSendModal({ open, navplanId, waypoints, robotStart, onConfirm, onCancel, extra = null }) {
+// mapLabel(map_id) -> the map's name for display (waypoints carry map_ids).
+export function ConfirmSendModal({
+  open, navplanId, waypoints, robotStart, onConfirm, onCancel, extra = null, mapLabel = (id) => id,
+}) {
   if (!open) return null
 
   const maps = waypoints.length
-    ? [waypoints[0].map_name, ...waypoints.filter((w) => w.new_map_name).map((w) => w.new_map_name)]
+    ? [waypoints[0].map_id, ...waypoints.filter((w) => w.new_map_id).map((w) => w.new_map_id)]
+      .map(mapLabel)
     : []
 
   return (
@@ -72,7 +76,7 @@ export function ConfirmSendModal({ open, navplanId, waypoints, robotStart, onCon
                     }}
                   >
                     <td style={{ padding: '4px 0' }}>{w.id}</td>
-                    <td>{w.map_name}</td>
+                    <td title={w.map_id}>{mapLabel(w.map_id)}</td>
                     <td style={{ color: w.type === 'map_switch' ? SWITCH_TEXT : undefined }}>
                       {TYPE_LABEL[w.type]}
                     </td>
@@ -83,7 +87,7 @@ export function ConfirmSendModal({ open, navplanId, waypoints, robotStart, onCon
                   w.type === 'map_switch' && (
                     <tr key={`n${w.id}`} style={{ color: SWITCH_TEXT }}>
                       <td />
-                      <td colSpan={2} style={{ paddingBottom: 4 }}>↳ relocalize on {w.new_map_name}</td>
+                      <td colSpan={2} style={{ paddingBottom: 4 }}>↳ relocalize on {mapLabel(w.new_map_id)}</td>
                       <td>{q.position.x.toFixed(2)}</td>
                       <td>{q.position.y.toFixed(2)}</td>
                       <td>{deg(q.orientation)}</td>

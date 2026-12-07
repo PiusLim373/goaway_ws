@@ -5,7 +5,7 @@ The UI never calls nav2 directly. Loading a map or dropping an initial pose whil
 is mid-navigation would swap the world out from under the controller, so both requests come
 here first, get checked against the robot's state, and are only then forwarded.
 
-Two ways in. /relocalize is the closed-loop one: map name and pose in one call, answered
+Two ways in. /relocalize is the closed-loop one: map_id and pose in one call, answered
 only once the attempt has converged or failed. /map_load followed by a pose on the
 /lichtblick_initialpose topic is the older two-step path, kept for Lichtblick's Navigation
 tab; its outcome is only visible on localization_status. Both share the same steps, and only
@@ -15,7 +15,7 @@ one map load or localization attempt runs at a time.
 (slam_toolbox owns map -> odom then, and AMCL's TF is off).
 
 This node owns exactly one piece of published truth -- `localization_status` -- which the UI
-renders directly and quadruped_controller mirrors into QuadrupedMainStatus.
+renders directly and quadruped_controller mirrors into RobotMainStatus.
 
 A note on AMCL's covariance, since two decisions here depend on it: of the 36 entries AMCL
 fills only [0], [7] (x/y variance) and [35] (yaw variance), and it reports the covariance of
@@ -26,8 +26,6 @@ and it is exactly the behaviour we want out of a confidence number.
 
 import json
 import math
-import os
-import re
 import threading
 
 import rclpy
@@ -39,8 +37,9 @@ from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
 from std_srvs.srv import Empty
-from htxgrrt_msgs.msg import QuadrupedMainStatus
+from htxgrrt_msgs.msg import RobotMainStatus
 from htxgrrt_msgs.srv import RelocalizeTrigger, StringTrigger
+from map_manager.map_store import MapStore
 
 # Loading a map or re-seeding the pose is only safe when the robot is not actively driving
 # itself somewhere, which is NAVIGATING alone.
@@ -51,18 +50,16 @@ from htxgrrt_msgs.srv import RelocalizeTrigger, StringTrigger
 #
 # MAP_SWITCHING is goaway_yasmin itself relocalizing between route segments, robot stopped.
 ALLOWED_STATES = frozenset({
-    QuadrupedMainStatus.UNLOCALIZED,
-    QuadrupedMainStatus.IDLE,
-    QuadrupedMainStatus.CANCELED,
-    QuadrupedMainStatus.NAVIGATION_FAILED,
-    QuadrupedMainStatus.PAUSED,
-    QuadrupedMainStatus.ERROR,
-    QuadrupedMainStatus.MAP_SWITCHING,
+    RobotMainStatus.UNLOCALIZED,
+    RobotMainStatus.IDLE,
+    RobotMainStatus.CANCELED,
+    RobotMainStatus.NAVIGATION_FAILED,
+    RobotMainStatus.PAUSED,
+    RobotMainStatus.ERROR,
+    RobotMainStatus.MAP_SWITCHING,
 })
-
-# Same rule as ui_backend.js's MAP_NAME_RE. /map_load takes a bare name and builds the path
-# itself, so this anchored pattern is the whole path-traversal defence -- no dot, no slash.
-MAP_NAME_RE = re.compile(r'^[A-Za-z0-9_]+$')
+# INITIALIZING (C2 handshake, maps may still be syncing) is refused. It is read from
+# /yasmin_state directly: the status shows PAUSED over it while the robot is paused.
 
 # nav2_msgs/LoadMap result codes -> something an operator can act on.
 LOAD_MAP_ERRORS = {
@@ -89,13 +86,13 @@ class LocalizationManagerNode(Node):
         self.declare_parameter('initial_cov_yaw', 0.06853)
         self.declare_parameter('service_timeout_sec', 10.0)
         self.declare_parameter('global_frame', 'map')
-        # Root of the map store, same convention as every other node: 2D pairs live in png/.
+        # Root of the map store (map_store: png/ local maps, c2/ maps synced from the C2).
         self.declare_parameter('maps_dir', '~/.htxgrrt/maps')
         # mapping_manager's latched JSON status; empty = no mapping gate
         self.declare_parameter('mapping_status_topic', '/mapping_manager/status')
 
         self._state_lock = threading.Lock()
-        self._status = QuadrupedMainStatus.NOT_STARTED
+        self._status = RobotMainStatus.NOT_STARTED
         self._navigation_state = ''
         self._confidence = 0.0
         self._have_amcl_pose = False
@@ -107,6 +104,7 @@ class LocalizationManagerNode(Node):
         # it. Claimed atomically by _claim(), so two can never interleave.
         self._busy = False
         self._mapping = False   # a slam_toolbox session is running (mapping_manager)
+        self._yasmin_state = ''
 
         # All reentrant: the pose flow blocks for seconds inside its own callback, and the
         # service responses and /amcl_pose updates it waits on have to keep being delivered
@@ -132,8 +130,15 @@ class LocalizationManagerNode(Node):
         self._initialpose_pub = self.create_publisher(
             PoseWithCovarianceStamped, '/initialpose', 10)
 
+        self._store = MapStore(str(self._param('maps_dir')))
+
         self.create_subscription(
-            QuadrupedMainStatus, '/quadruped_main_status', self._main_status_cb, 10,
+            RobotMainStatus, '/robot_main_status', self._main_status_cb, 10,
+            callback_group=self._aux_group)
+        self.create_subscription(
+            String, '/yasmin_state', self._yasmin_state_cb,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       history=HistoryPolicy.KEEP_LAST),
             callback_group=self._aux_group)
         self.create_subscription(
             PoseWithCovarianceStamped, '/amcl_pose', self._amcl_pose_cb, 10,
@@ -162,10 +167,10 @@ class LocalizationManagerNode(Node):
             RelocalizeTrigger, '/relocalize', self._relocalize_cb,
             callback_group=self._aux_group)
 
-        self._publish_status(QuadrupedMainStatus.NOT_STARTED)
+        self._publish_status(RobotMainStatus.NOT_STARTED)
         self._publish_current_map('')
         self.get_logger().info(
-            f'localization_manager ready; maps_dir={self._maps_dir()}')
+            f'localization_manager ready; maps_dir={self._store.root}')
 
     # -- helpers ---------------------------------------------------------------
 
@@ -178,27 +183,26 @@ class LocalizationManagerNode(Node):
         self._status_pub.publish(String(data=status))
         self.get_logger().info(f'localization_status -> {status}')
 
-    def _maps_dir(self):
-        return os.path.expanduser(str(self._param('maps_dir')))
-
-    def _yaml_path(self, name):
-        return os.path.join(self._maps_dir(), 'png', f'{name}.yaml')
-
-    def _publish_current_map(self, name):
+    def _publish_current_map(self, map_id):
+        # /current_map carries the map_id; RobotMainStatus mirrors it as current_map_id.
         with self._state_lock:
-            self._current_map = name
-        self._current_map_pub.publish(String(data=name))
-        self.get_logger().info(f'current_map -> {name or "(none)"}')
+            self._current_map = map_id
+        self._current_map_pub.publish(String(data=map_id))
+        self.get_logger().info(
+            f'current_map -> {self._store.label(map_id) if map_id else "(none)"}')
 
     def _gate_blocked(self):
         """Returns a reason string when the robot is in no state to accept this, else None."""
         with self._state_lock:
             nav_state = self._navigation_state
             mapping = self._mapping
+            yasmin_state = self._yasmin_state
         if mapping:
             return 'a mapping session is running; save or stop it first'
+        if yasmin_state == RobotMainStatus.INITIALIZING:
+            return 'still initializing (waiting for the C2 handshake)'
         if not nav_state:
-            return 'no /quadruped_main_status received yet -- is goaway_quadruped_controller up?'
+            return 'no /robot_main_status received yet -- is goaway_quadruped_controller up?'
         if nav_state not in ALLOWED_STATES:
             return f"robot is '{nav_state}'; allowed: {', '.join(sorted(ALLOWED_STATES))}"
         return None
@@ -215,17 +219,15 @@ class LocalizationManagerNode(Node):
         with self._state_lock:
             self._busy = False
 
-    def _check_map_name(self, name):
-        """Returns a reason string if `name` cannot be loaded, else None.
+    def _check_map_id(self, map_id):
+        """Returns a reason string if `map_id` cannot be loaded, else None.
 
-        A BARE NAME, never a path -- MAP_NAME_RE is then the only thing that has to be right
-        for path traversal to be impossible, and the extensions are appended here.
+        A map_id, never a path: map_store only builds a path from a valid uuid.
         """
-        if not MAP_NAME_RE.match(name):
-            return f"'{name}' is not a valid map name (letters, digits and underscore only)"
-        yaml_path = self._yaml_path(name)
-        if not os.path.isfile(yaml_path):
-            return f'{yaml_path} does not exist'
+        if not map_id:
+            return 'no map_id given'
+        if self._store.resolve(map_id) is None:
+            return f"map '{map_id}' does not exist (not in png/ or c2/)"
         return None
 
     def _check_pose(self, msg):
@@ -284,6 +286,10 @@ class LocalizationManagerNode(Node):
         with self._state_lock:
             self._navigation_state = msg.navigation_state
 
+    def _yasmin_state_cb(self, msg):
+        with self._state_lock:
+            self._yasmin_state = msg.data
+
     def _mapping_status_cb(self, msg):
         try:
             mapping = bool(json.loads(msg.data).get('mapping', False))
@@ -300,7 +306,7 @@ class LocalizationManagerNode(Node):
             self._have_amcl_pose = True
             # Only a settled fix can decay into lost. Running this during `pending` would
             # let a slow-converging session flip itself to lost before it ever finished.
-            if self._status != QuadrupedMainStatus.LOCALIZED:
+            if self._status != RobotMainStatus.LOCALIZED:
                 self._low_count = 0
                 return
 
@@ -316,7 +322,7 @@ class LocalizationManagerNode(Node):
         self.get_logger().warn(
             f'Localization lost: confidence {lost_conf:.2f} below threshold for '
             f'{self._param("lost_debounce_count")} consecutive updates')
-        self._publish_status(QuadrupedMainStatus.LOCALIZATION_LOST)
+        self._publish_status(RobotMainStatus.LOCALIZATION_LOST)
 
     def _initialpose_cb(self, msg):
         if not self._claim():
@@ -338,7 +344,7 @@ class LocalizationManagerNode(Node):
                 reason = self._check_pose(msg)
             if reason is not None:
                 self.get_logger().error(f'Initial pose rejected: {reason}')
-                self._publish_status(QuadrupedMainStatus.FAILED)
+                self._publish_status(RobotMainStatus.FAILED)
                 return
             self._seed_pose(msg)
         finally:
@@ -346,13 +352,16 @@ class LocalizationManagerNode(Node):
 
     # -- the steps both entry points share -------------------------------------
 
-    def _load_map(self, name):
+    def _load_map(self, map_id):
         """Load an already-checked map into nav2. Returns (ok, message).
 
         A failure changes nothing: map_server keeps the map it had, and localization_status
         is left alone.
         """
-        yaml_path = self._yaml_path(name)
+        found = self._store.resolve(map_id)
+        if found is None:
+            return False, f"Map load failed: map '{map_id}' does not exist"
+        yaml_path = found[0]
         ok, result = self._call_and_wait(
             self._load_map_cli, LoadMap.Request(map_url=yaml_path), '/map_server/load_map')
         if not ok:
@@ -362,12 +371,12 @@ class LocalizationManagerNode(Node):
             return False, f'Map load failed: {detail}'
 
         # A new map invalidates any previous fix -- the old pose means nothing in it.
-        self._publish_status(QuadrupedMainStatus.NOT_STARTED)
+        self._publish_status(RobotMainStatus.NOT_STARTED)
         with self._state_lock:
             self._have_amcl_pose = False
             self._low_count = 0
-        self._publish_current_map(name)
-        return True, f'Map loaded: {name}'
+        self._publish_current_map(map_id)
+        return True, f'Map loaded: {self._store.label(map_id)}'
 
     def _seed_pose(self, msg):
         """Hand an already-checked pose to AMCL and wait for it to converge. (ok, message)."""
@@ -386,7 +395,7 @@ class LocalizationManagerNode(Node):
             self.get_logger().warn(
                 'Initial pose had zero covariance; substituting default particle spread')
 
-        self._publish_status(QuadrupedMainStatus.PENDING)
+        self._publish_status(RobotMainStatus.PENDING)
         self._initialpose_pub.publish(outgoing)
         return self._run_convergence()
 
@@ -427,10 +436,10 @@ class LocalizationManagerNode(Node):
         # Two call sites on purpose: rclpy raises if one call site changes severity.
         if ok:
             self.get_logger().info(message)
-            self._publish_status(QuadrupedMainStatus.LOCALIZED)
+            self._publish_status(RobotMainStatus.LOCALIZED)
         else:
             self.get_logger().error(message)
-            self._publish_status(QuadrupedMainStatus.FAILED)
+            self._publish_status(RobotMainStatus.FAILED)
         return ok, message
 
     # -- services --------------------------------------------------------------
@@ -441,13 +450,13 @@ class LocalizationManagerNode(Node):
                 response, False,
                 'Map load rejected: a map load or localization attempt is in progress')
         try:
-            name = request.data.strip()
+            map_id = request.data.strip()
             # A refusal leaves localization_status alone: it changed nothing, so reporting a
             # localization failure here would be a lie.
-            reason = self._gate_blocked() or self._check_map_name(name)
+            reason = self._gate_blocked() or self._check_map_id(map_id)
             if reason is not None:
                 return self._reply(response, False, f'Map load rejected: {reason}')
-            return self._reply(response, *self._load_map(name))
+            return self._reply(response, *self._load_map(map_id))
         finally:
             self._release()
 
@@ -462,24 +471,25 @@ class LocalizationManagerNode(Node):
                 response, False,
                 'Relocalize rejected: a map load or localization attempt is already in progress')
         try:
-            name = request.map_name.strip()
-            reason = (self._gate_blocked() or self._check_map_name(name)
+            map_id = request.map_id.strip()
+            reason = (self._gate_blocked() or self._check_map_id(map_id)
                       or self._check_pose(request.initial_pose))
             if reason is not None:
                 return self._reply(response, False, f'Relocalize rejected: {reason}')
 
+            label = self._store.label(map_id)
             with self._state_lock:
-                loaded = self._current_map == name
+                loaded = self._current_map == map_id
             if loaded:
-                # Matched on the name alone. A retry after a failed convergence is the usual
-                # case, and reloading a large map for it costs seconds for nothing.
-                map_note = f"Map '{name}' already loaded"
+                # A retry after a failed convergence is the usual case, and reloading a large
+                # map for it costs seconds for nothing.
+                map_note = f'Map {label} already loaded'
                 self.get_logger().info(f'{map_note}; skipping the load')
             else:
-                ok, message = self._load_map(name)
+                ok, message = self._load_map(map_id)
                 if not ok:
                     return self._reply(response, False, message)
-                map_note = f"Map '{name}' loaded"
+                map_note = f'Map {label} loaded'
 
             ok, message = self._seed_pose(request.initial_pose)
             response.success = ok

@@ -12,6 +12,9 @@ services:
     tty: true
     devices:
       - /dev:/dev
+    # ROBOT_ID, C2_IP / C2_PORT / C2_BYPASS (read when compose starts)
+    env_file:
+      - bootup.env
     environment:
       - GOAWAY_IFACE=eth0
     volumes:

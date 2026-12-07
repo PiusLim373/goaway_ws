@@ -12,8 +12,25 @@ function Dot({ on }) {
   )
 }
 
+function SourceBadge({ source }) {
+  const c2 = source === 'c2'
+  return (
+    <span
+      title={c2 ? 'Synced from the C2 (maps/c2/, read-only)' : 'Local map (maps/png/)'}
+      style={{
+        fontSize: 9, letterSpacing: '0.08em', padding: '1px 6px', borderRadius: 999,
+        color: c2 ? 'var(--accent-blue)' : 'var(--text-dim)',
+        border: `1px solid ${c2 ? 'var(--accent-blue)' : 'var(--border)'}`,
+      }}
+    >
+      {c2 ? 'C2' : 'LOCAL'}
+    </span>
+  )
+}
+
 // Which map the canvas shows, and nothing else. Browsing only: picking one never moves the robot.
-export function MapPicker({ maps, value, robotMap, counts, disabled, onChange }) {
+// value / robotMap / counts keys are map_ids; mapLabel(map_id) gives the name.
+export function MapPicker({ maps, value, robotMap, mapLabel, counts, disabled, onChange }) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef(null)
   const shown = open && !disabled
@@ -53,7 +70,7 @@ export function MapPicker({ maps, value, robotMap, counts, disabled, onChange })
         <span style={{ fontSize: 10, letterSpacing: '0.08em', color: 'var(--text-dim)' }}>MAP</span>
         <Dot on={Boolean(value) && value === robotMap} />
         <span style={{ whiteSpace: 'nowrap', color: value ? 'var(--text-h)' : 'var(--text-dim)' }}>
-          {value ?? (maps === null ? 'loading…' : 'select a map…')}
+          {value ? mapLabel(value) : (maps === null ? 'loading…' : 'select a map…')}
         </span>
         {count > 0 && (
           <span
@@ -92,22 +109,25 @@ export function MapPicker({ maps, value, robotMap, counts, disabled, onChange })
           )}
           {(maps ?? []).map((m) => (
             <button
-              key={m.name}
+              key={m.map_id}
               role="option"
-              aria-selected={m.name === value}
+              aria-selected={m.map_id === value}
+              title={`map_id ${m.map_id}`}
               className="npt-menu-item val-mono"
-              onClick={() => { setOpen(false); if (m.name !== value) onChange(m.name) }}
+              onClick={() => { setOpen(false); if (m.map_id !== value) onChange(m.map_id) }}
               style={{
                 display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '9px 10px',
                 border: 'none', borderRadius: 4, cursor: 'pointer', textAlign: 'left', fontSize: 12,
-                fontWeight: m.name === value ? 600 : 400,
+                fontWeight: m.map_id === value ? 600 : 400,
               }}
             >
-              <Dot on={m.name === robotMap} />
+              <Dot on={m.map_id === robotMap} />
               <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                {m.name}
+                {m.name || '(no name)'}
+                <span style={{ fontSize: 10, color: 'var(--text-dim)', marginLeft: 6 }}>{m.map_id.slice(0, 8)}</span>
               </span>
-              {m.name === robotMap && (
+              <SourceBadge source={m.source} />
+              {m.map_id === robotMap && (
                 <span
                   style={{
                     fontSize: 9, letterSpacing: '0.08em', padding: '1px 6px', borderRadius: 999,
@@ -118,7 +138,7 @@ export function MapPicker({ maps, value, robotMap, counts, disabled, onChange })
                 </span>
               )}
               <span style={{ minWidth: 36, textAlign: 'right', fontSize: 11, color: 'var(--text-dim)' }}>
-                {counts.get(m.name) ? `${counts.get(m.name)} wp` : ''}
+                {counts.get(m.map_id) ? `${counts.get(m.map_id)} wp` : ''}
               </span>
             </button>
           ))}
