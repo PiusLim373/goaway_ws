@@ -1,0 +1,22 @@
+services:
+  goaway_ui:
+    image: ghcr.io/piuslim373/goaway_ui_image:0.1.2
+    platform: linux/arm64
+    container_name: goaway_ui
+    # Same host networking as goaway_build so it can reach rosbridge (e.g. ws://localhost:9090)
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      # Map store shared with goaway_ws (mapping_manager) and the C2
+      - GOAWAY_MAPS_DIR=/home/htxgrrt/.htxgrrt/maps
+      # https needs certs and rosbridge on wss
+      # - GOAWAY_TLS_CERT=/app/certs/goaway_go2.crt
+      # - GOAWAY_TLS_KEY=/app/certs/goaway_go2.key
+    volumes:
+      # Required: map store (read-write: the editor, upload and delete write here)
+      - ${GOAWAY_MAPS_PATH:-${HOME}/.htxgrrt/maps}:/home/htxgrrt/.htxgrrt/maps
+      # Requires: export GOAWAY_WS_PATH=/abs/path/to/goaway_ws
+      - ${GOAWAY_WS_PATH:?set GOAWAY_WS_PATH to the absolute path of your goaway_ws checkout, e.g. export GOAWAY_WS_PATH=/abs/path/to/goaway_ws}/app/goaway_ui/dist:/app/dist:ro
+      - ${GOAWAY_WS_PATH}/app/goaway_ui/ui_backend.js:/app/ui_backend.js:ro

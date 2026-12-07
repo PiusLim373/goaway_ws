@@ -18,3 +18,4 @@ services:
       # Requires: export GOAWAY_WS_PATH=/abs/path/to/goaway_ws
       - ${GOAWAY_WS_PATH:?set GOAWAY_WS_PATH to the absolute path of your goaway_ws checkout, e.g. export GOAWAY_WS_PATH=/abs/path/to/goaway_ws}:/home/htxgrrt/.htxgrrt/app/goaway_ws
       - ${GOAWAY_WS_PATH}/app/goaway_ws/custom.env:/home/htxgrrt/.htxgrrt/app/goaway_ws/custom.env
+      - ${HOME}/.htxgrrt/maps:/home/htxgrrt/.htxgrrt/maps

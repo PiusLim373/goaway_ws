@@ -3,15 +3,15 @@ import os
 from ament_index_python.packages import get_package_prefix, get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
-from launch.conditions import IfCondition
+from launch.conditions import IfCondition, LaunchConfigurationNotEquals
 from launch.launch_description_sources import AnyLaunchDescriptionSource, PythonLaunchDescriptionSource
 from launch.substitutions import EnvironmentVariable, LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 
-# Sim2Sim with unitree_rl_mjlab's simulator on lo (simulate/config.yaml l1_cloud: 1): the robot's
-# stack without FAST_LIO. The simulator's L1 cloud -> goaway_odometry (legs + IMU) ->
+# Sim2Sim with unitree_rl_mjlab's simulator on lo (simulate/config_goaway.yaml: l1_cloud on, walled
+# room; devops/run_mock_robot.sh starts both): the robot's stack without FAST_LIO. The simulator's L1 cloud -> goaway_odometry (legs + IMU) ->
 # height_map_node (instant) -> /height_scan -> goaway_locomotion_node.
 def generate_launch_description():
     urdf_path = os.path.join(get_package_share_directory('goaway_description'), 'urdf', 'go2.urdf')
@@ -30,6 +30,10 @@ def generate_launch_description():
         'robot_id', default_value=EnvironmentVariable('ROBOT_ID', default_value='go2_01'))
     c2_bypass_arg = DeclareLaunchArgument(
         'c2_bypass', default_value='1')
+    # The simulator has no Unitree services: htx | unitree | none (goaway_sim mock_switcher)
+    mock_switcher_arg = DeclareLaunchArgument('mock_switcher', default_value='htx')
+    # Stand up on the walk policy (Damping -> JointLock -> Velocity) once locomotion is up
+    auto_stand_arg = DeclareLaunchArgument('auto_stand', default_value='false')
 
     # For goaway_ui / Lichtblick
     rosbridge = IncludeLaunchDescription(
@@ -146,6 +150,21 @@ def generate_launch_description():
         respawn_delay=2.0,
         output='screen')
 
+    mock_switcher = Node(
+        package='goaway_sim',
+        executable='mock_switcher',
+        name='mock_switcher',
+        parameters=[{'mode': LaunchConfiguration('mock_switcher')}],
+        condition=LaunchConfigurationNotEquals('mock_switcher', 'none'),
+        output='screen')
+
+    auto_stand = Node(
+        package='goaway_sim',
+        executable='auto_stand',
+        name='auto_stand',
+        condition=IfCondition(LaunchConfiguration('auto_stand')),
+        output='screen')
+
     # Mapping sessions (slam_toolbox, idle until ~/start_mapping): maps in ~/.htxgrrt/maps
     mapping = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
@@ -156,8 +175,8 @@ def generate_launch_description():
     # Arguments first: a Node reads its LaunchConfigurations when it runs, in list order
     return LaunchDescription([
         height_map_arg, rosbridge_arg, odom_source_arg, nav2_arg, mapping_arg, maps_dir_arg,
-        robot_id_arg, c2_bypass_arg,
+        robot_id_arg, c2_bypass_arg, mock_switcher_arg, auto_stand_arg,
         rosbridge, robot_state_publisher, quadruped_controller, locomotion, odometry, height_map,
         lidar_self_filter, cloud_accumulator, nav2,
         localization_manager, goaway_yasmin, navplan_processor, map_manager, robot_agent,
-        mapping])
+        mapping, mock_switcher, auto_stand])
