@@ -636,6 +636,7 @@ void QuadrupedController::mainStatusTimerCallback()
     status.locomotion_policy = policy_;
     status.height_scan_lost = policy_ == Status::HTX && htx_scan_lost_ &&
       (now() - last_htx_time_).seconds() < kHtxStateTimeout;
+    status.walking_enabled = status.robot_mode == Status::BALANCE_STAND && !switching_;
   }
   if (!auto_pause.empty()) {autoPause(auto_pause);}
   main_status_pub_->publish(status);

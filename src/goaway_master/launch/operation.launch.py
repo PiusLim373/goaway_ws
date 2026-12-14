@@ -30,6 +30,8 @@ def generate_launch_description():
         'robot_id', default_value=EnvironmentVariable('ROBOT_ID', default_value='go2_01'))
     c2_bypass_arg = DeclareLaunchArgument(
         'c2_bypass', default_value=EnvironmentVariable('C2_BYPASS', default_value='0'))
+    c2_cameras_arg = DeclareLaunchArgument(
+        'c2_cameras', default_value=EnvironmentVariable('C2_CAMERAS', default_value=''))
 
     # websocket on port 9090 for Foxglove / web UIs (also starts rosapi). respawn (both nodes)
     # is what lets the reboot manager restart a wedged rosbridge with a SIGINT alone.
@@ -157,7 +159,8 @@ def generate_launch_description():
         executable='robot_agent',
         name='robot_agent',
         additional_env={'C2_BYPASS': LaunchConfiguration('c2_bypass'),
-                        'ROBOT_ID': LaunchConfiguration('robot_id')},
+                        'ROBOT_ID': LaunchConfiguration('robot_id'),
+                        'C2_CAMERAS': LaunchConfiguration('c2_cameras')},
         respawn=True,
         respawn_delay=2.0,
         output='screen')
@@ -173,7 +176,7 @@ def generate_launch_description():
     return LaunchDescription([
         log_dir, fastlio_mapping, height_map_arg, odom_source_arg, nav2_arg, mapping_arg,
         maps_dir_arg,
-        robot_id_arg, c2_bypass_arg,
+        robot_id_arg, c2_bypass_arg, c2_cameras_arg,
         rosbridge, robot_state_publisher, quadruped_controller, locomotion, fastlio, odometry,
         height_map, lidar_self_filter, cloud_accumulator, nav2,
         localization_manager, goaway_yasmin, navplan_processor, map_manager, robot_agent,

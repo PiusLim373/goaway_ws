@@ -30,6 +30,10 @@ def generate_launch_description():
         'robot_id', default_value=EnvironmentVariable('ROBOT_ID', default_value='go2_01'))
     c2_bypass_arg = DeclareLaunchArgument(
         'c2_bypass', default_value='1')
+    # Cameras C2 may take POI photos from: key=topic[,key=topic] (none on the Go2)
+    c2_cameras_arg = DeclareLaunchArgument('c2_cameras', default_value='')
+    # A stand-in CompressedImage camera on /mock_cam/compressed, to test C2 photos
+    fake_camera_arg = DeclareLaunchArgument('fake_camera', default_value='false')
     # The simulator has no Unitree services: htx | unitree | none (goaway_sim mock_switcher)
     mock_switcher_arg = DeclareLaunchArgument('mock_switcher', default_value='htx')
     # Stand up on the walk policy (Damping -> JointLock -> Velocity) once locomotion is up
@@ -145,7 +149,8 @@ def generate_launch_description():
         executable='robot_agent',
         name='robot_agent',
         additional_env={'C2_BYPASS': LaunchConfiguration('c2_bypass'),
-                        'ROBOT_ID': LaunchConfiguration('robot_id')},
+                        'ROBOT_ID': LaunchConfiguration('robot_id'),
+                        'C2_CAMERAS': LaunchConfiguration('c2_cameras')},
         respawn=True,
         respawn_delay=2.0,
         output='screen')
@@ -165,6 +170,13 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('auto_stand')),
         output='screen')
 
+    fake_camera = Node(
+        package='goaway_sim',
+        executable='fake_camera',
+        name='fake_camera',
+        condition=IfCondition(LaunchConfiguration('fake_camera')),
+        output='screen')
+
     # Mapping sessions (slam_toolbox, idle until ~/start_mapping): maps in ~/.htxgrrt/maps
     mapping = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
@@ -175,8 +187,9 @@ def generate_launch_description():
     # Arguments first: a Node reads its LaunchConfigurations when it runs, in list order
     return LaunchDescription([
         height_map_arg, rosbridge_arg, odom_source_arg, nav2_arg, mapping_arg, maps_dir_arg,
-        robot_id_arg, c2_bypass_arg, mock_switcher_arg, auto_stand_arg,
+        robot_id_arg, c2_bypass_arg, c2_cameras_arg, fake_camera_arg, mock_switcher_arg,
+        auto_stand_arg,
         rosbridge, robot_state_publisher, quadruped_controller, locomotion, odometry, height_map,
         lidar_self_filter, cloud_accumulator, nav2,
         localization_manager, goaway_yasmin, navplan_processor, map_manager, robot_agent,
-        mapping, mock_switcher, auto_stand])
+        mapping, mock_switcher, auto_stand, fake_camera])

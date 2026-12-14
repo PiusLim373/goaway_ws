@@ -20,6 +20,7 @@ setup(
         'console_scripts': [
             'mock_switcher = goaway_sim.mock_switcher:main',
             'auto_stand = goaway_sim.auto_stand:main',
+            'fake_camera = goaway_sim.fake_camera:main',
         ],
     },
 )

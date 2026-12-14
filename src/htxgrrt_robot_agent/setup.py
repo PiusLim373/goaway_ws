@@ -15,7 +15,7 @@ setup(
     zip_safe=True,
     maintainer='piuslim373',
     maintainer_email='piuslim373@gmail.com',
-    description='The robot side of the htxgrrt C2 link (handshake, later MQTT)',
+    description='The robot side of the htxgrrt C2 link (HTTP handshake, MQTT status)',
     license='TODO: License declaration',
     extras_require={
         'test': [

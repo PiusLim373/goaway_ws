@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Navigation state machine for the goaway Go2.
 
-   INITIALIZING --/c2_status connected or bypassed--> UNLOCALIZED   (boot only)
+   INITIALIZING --/c2_handshake succeeded--> UNLOCALIZED   (boot only)
 
 localization_manager decides whether the robot knows where it is, nav2 can drive it, and
 quadruped_controller arbitrates velocity -- this node is what sequences them, and the single
@@ -41,9 +41,9 @@ Progress is reported on /curr_navplan as accepted / executing / completed / canc
 errored, with the route and the segment under way on /curr_route and /curr_route_segment, and
 the next waypoint (an index into the plan's waypoints) on /curr_navplan_progress.
 
-INITIALIZING is the start state: it waits for the robot agent's C2 handshake (/c2_status
-connected, or bypassed when C2_BYPASS is set), so maps C2 syncs are in place before anything
-localizes. It is only ever entered at boot.
+INITIALIZING is the start state: it calls the robot agent's /c2_handshake until it succeeds
+(at once when C2_BYPASS is set), so maps C2 syncs are in place before anything localizes. It is
+only ever entered at boot.
 This node is those topics' only writer, and only for plans it admitted: a refused plan is
 answered on the service alone, so it can never overwrite a running plan in
 robot_main_status's mirror.
@@ -105,6 +105,9 @@ NAV_SERVER_WAIT_SEC = 3.0
 
 # One /relocalize call covers the map load, the best-effort cloud load and AMCL convergence.
 RELOCALIZE_TIMEOUT_SEC = 60.0
+# A C2 handshake may download maps; between failed tries INITIALIZING waits HANDSHAKE_RETRY_SEC.
+HANDSHAKE_TIMEOUT_SEC = 90.0
+HANDSHAKE_RETRY_SEC = 2.0
 
 # localization_manager gates on robot_main_status, a 200 ms mirror of /yasmin_state. A
 # /relocalize sent before the mirror catches up is refused as still navigating.
@@ -198,6 +201,7 @@ class NavContext:
         # navplan_processor forwards validated routes here.
         self.node.create_service(RouteTrigger, '/execute_route', self._execute_route_cb)
         self._relocalize_cli = self.node.create_client(RelocalizeTrigger, '/relocalize')
+        self._handshake_cli = self.node.create_client(Trigger, '/c2_handshake')
 
     # -- callbacks: flags only, never a navigator call -------------------------
 
@@ -499,6 +503,24 @@ class NavContext:
             return False, '/relocalize call failed'
         return result.success, result.message
 
+    def c2_handshake(self):
+        """Ask robot_agent for the C2 handshake. (ok, message)."""
+        if not self._handshake_cli.wait_for_service(timeout_sec=NAV_SERVER_WAIT_SEC):
+            return False, '/c2_handshake is not available'
+        future = self._handshake_cli.call_async(Trigger.Request())
+        done = threading.Event()
+        future.add_done_callback(lambda _f: done.set())
+        deadline = time.monotonic() + HANDSHAKE_TIMEOUT_SEC
+        while not done.wait(TICK_SEC):
+            if not rclpy.ok() or time.monotonic() > deadline:
+                future.cancel()
+                return False, (f'/c2_handshake did not return within '
+                               f'{HANDSHAKE_TIMEOUT_SEC:.0f}s')
+        result = future.result()
+        if result is None:
+            return False, '/c2_handshake call failed'
+        return result.success, result.message
+
     def wait_not_navigating(self):
         """Wait, bounded, for the mirror to move off `navigating` (`paused` counts)."""
         deadline = time.monotonic() + MIRROR_WAIT_SEC
@@ -526,26 +548,28 @@ class NavContext:
 
 
 class InitializingState(State):
-    """Boot: waits for the C2 handshake (or its bypass) before anything localizes."""
+    """Boot: the C2 handshake (or its bypass) before anything localizes."""
 
     def __init__(self, ctx):
         super().__init__(['ready'])
         self.ctx = ctx
         self.set_description(
-            'Holds until /c2_status reads connected (C2 handshake done, maps synced) or '
-            'bypassed. Entered once, at startup.')
+            'Calls /c2_handshake (robot_agent: C2 handshake, maps synced) until it succeeds; '
+            'answers at once when bypassed. Entered once, at startup.')
 
     def execute(self, blackboard: Blackboard) -> str:
         self.ctx.publish_state(RobotMainStatus.INITIALIZING)
         last = None
         while rclpy.ok() and not self.is_canceled():
-            if self.ctx.c2_ready():
+            ok, message = self.ctx.c2_handshake()
+            if message != last:
+                yasmin.YASMIN_LOG_INFO(f'C2 handshake: {message}')
+                last = message
+            if ok:
                 break
-            status = self.ctx.c2_status()
-            if status != last:
-                yasmin.YASMIN_LOG_INFO(f"waiting for the C2 handshake (c2_status '{status}')")
-                last = status
-            self.ctx.wait_tick()
+            deadline = time.monotonic() + HANDSHAKE_RETRY_SEC
+            while rclpy.ok() and not self.is_canceled() and time.monotonic() < deadline:
+                self.ctx.wait_tick()
         # Goals sent before the handshake are stale.
         self.ctx.clear_pending_goal()
         return 'ready'

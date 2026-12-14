@@ -5,6 +5,7 @@
 # robot_agent -> C2 at C2_IP:C2_PORT (app/goaway_ws/bootup.env). Ctrl-C stops everything.
 #
 # usage: devops/run_mock_robot.sh [extra sim2sim.launch.py args, e.g. c2_bypass:=0]
+#   C2 POI photos: fake_camera:=true c2_cameras:=front=/mock_cam/compressed (test image camera)
 #   MJLAB_PATH   unitree_rl_mjlab checkout (default: next to goaway_ws)
 #   SIM_CONFIG   simulator config (default: $MJLAB_PATH/simulate/config_goaway.yaml)
 #   UI=0         skip goaway_ui

@@ -78,7 +78,10 @@ class LocalizationManagerNode(Node):
         self.declare_parameter('xy_std_max', 0.5)
         self.declare_parameter('yaw_std_max', 0.3)
         self.declare_parameter('acquire_threshold', 0.50)
-        self.declare_parameter('lost_threshold', 0.40)
+        # Wider than acquiring: turning alone spreads AMCL's particles, and the L1 sees too
+        # little to pull them back until the robot drives on.
+        self.declare_parameter('lost_xy_std', 1.0)    # m
+        self.declare_parameter('lost_yaw_std', 0.6)   # rad
         self.declare_parameter('lost_debounce_count', 15)
         self.declare_parameter('nomotion_attempts', 20)
         self.declare_parameter('nomotion_interval_sec', 0.3)
@@ -250,10 +253,15 @@ class LocalizationManagerNode(Node):
             self.get_logger().error(message)
         return response
 
+    @staticmethod
+    def _spread_from(covariance):
+        """(xy_std, yaw_std). See the module docstring for why only 3 entries."""
+        return (math.sqrt(max(covariance[0] + covariance[7], 0.0)),
+                math.sqrt(max(covariance[35], 0.0)))
+
     def _confidence_from(self, covariance):
-        """Map AMCL's covariance onto 0..1. See the module docstring for why only 3 entries."""
-        xy_std = math.sqrt(max(covariance[0] + covariance[7], 0.0))
-        yaw_std = math.sqrt(max(covariance[35], 0.0))
+        """Map AMCL's covariance onto 0..1, for judging a new fix."""
+        xy_std, yaw_std = self._spread_from(covariance)
         worst = max(xy_std / float(self._param('xy_std_max')),
                     yaw_std / float(self._param('yaw_std_max')))
         return min(max(1.0 - worst, 0.0), 1.0)
@@ -300,6 +308,7 @@ class LocalizationManagerNode(Node):
 
     def _amcl_pose_cb(self, msg):
         confidence = self._confidence_from(msg.pose.covariance)
+        xy_std, yaw_std = self._spread_from(msg.pose.covariance)
 
         with self._state_lock:
             self._confidence = confidence
@@ -310,17 +319,17 @@ class LocalizationManagerNode(Node):
                 self._low_count = 0
                 return
 
-            if confidence >= float(self._param('lost_threshold')):
+            if (xy_std <= float(self._param('lost_xy_std'))
+                    and yaw_std <= float(self._param('lost_yaw_std'))):
                 self._low_count = 0
                 return
 
             self._low_count += 1
             if self._low_count < int(self._param('lost_debounce_count')):
                 return
-            lost_conf = confidence
 
         self.get_logger().warn(
-            f'Localization lost: confidence {lost_conf:.2f} below threshold for '
+            f'Localization lost: spread {xy_std:.2f} m / {yaw_std:.2f} rad over the limit for '
             f'{self._param("lost_debounce_count")} consecutive updates')
         self._publish_status(RobotMainStatus.LOCALIZATION_LOST)
 
