@@ -52,7 +52,8 @@ SYNC_SERVICE_WAIT_SEC = 5.0
 SERVICE_WAIT_SEC = 1.0
 COMMAND_WORKERS = 4
 # Each below C2's own reply timeout, so C2 hears the robot's answer
-COMMAND_TIMEOUT_SEC = {'relocalize': 65.0, 'navplan': 20.0, 'pause': 3.0, 'cancel': 3.0}
+COMMAND_TIMEOUT_SEC = {'relocalize': 65.0, 'navplan': 20.0, 'pause': 3.0, 'cancel': 3.0,
+                       'station_release': 3.0}
 FRAME_WAIT_SEC = 5.0
 UPLOAD_TIMEOUT_SEC = 8.0
 
@@ -108,6 +109,7 @@ class RobotAgent(Node):
         self.declare_parameter('navplan_service', '/navigation_plan')
         self.declare_parameter('pause_service', '/goaway_quadruped_controller/quadruped_pause')
         self.declare_parameter('cancel_service', '/cancel_goal')
+        self.declare_parameter('station_release_service', '/station_release')
 
         self._ip = str(self.get_parameter('c2_ip').value)
         self._port = int(self.get_parameter('c2_port').value)
@@ -148,6 +150,8 @@ class RobotAgent(Node):
                                           callback_group=group),
             'pause': self.create_client(SetBool, svc('pause_service'), callback_group=group),
             'cancel': self.create_client(Trigger, svc('cancel_service'), callback_group=group),
+            'station_release': self.create_client(Trigger, svc('station_release_service'),
+                                                  callback_group=group),
         }
         self.create_service(Trigger, '/c2_handshake', self._handshake_cb, callback_group=group)
 

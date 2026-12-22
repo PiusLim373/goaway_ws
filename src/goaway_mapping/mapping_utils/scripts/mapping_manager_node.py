@@ -234,6 +234,10 @@ class MappingManagerNode(Node):
         }.get((state, target), [])
         if state != target and not steps:
             return False, f'slam_toolbox is {state}, cannot go to {target}'
+        # slam_toolbox 2.8.5 keeps its pause flag through cleanup (only the parameter resets):
+        # a session closed while paused would leave the next one ignoring every scan
+        if state == 'active' and target == 'unconfigured' and not self._set_scans_paused(False):
+            self.get_logger().warning('slam scans not resumed: the next session may stay empty')
         for step in steps:
             if not self._slam_transition(step):
                 return False, f'slam_toolbox transition {step} failed (was {state})'

@@ -94,6 +94,12 @@ export function cancelNavGoal(onResult, onError) {
   callRosService('/cancel_goal', 'std_srvs/srv/Trigger', {}, onResult, onError)
 }
 
+// goaway_yasmin's /station_release: STATION -> IDLE, so C2 may move the robot again.
+// Answers success with "not at a station" when there is nothing to release.
+export function releaseStation(onResult, onError) {
+  callRosService('/station_release', 'std_srvs/srv/Trigger', {}, onResult, onError)
+}
+
 // mapping_manager (slam_toolbox sessions). Stop saves the map first: allow it a minute.
 export function startMapping(name, onResult, onError) {
   callRosService('/mapping_manager/start_mapping', 'htxgrrt_msgs/StringTrigger', { data: name },

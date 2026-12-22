@@ -29,7 +29,8 @@ def test_every_command_answers_after_a_failed_one():
     # Unique service names: never the running stack's
     rclpy.init(args=['--ros-args', '-p', 'c2_bypass:=true',
                      '-p', 'pause_service:=/test_agent_node/pause',
-                     '-p', 'cancel_service:=/test_agent_node/cancel'])
+                     '-p', 'cancel_service:=/test_agent_node/cancel',
+                     '-p', 'station_release_service:=/test_agent_node/release'])
     node = RobotAgent()
     fake = rclpy.create_node('test_agent_node_fake')
 
@@ -40,8 +41,13 @@ def test_every_command_answers_after_a_failed_one():
     def nothing(_req, res):
         res.success, res.message = False, 'nothing to cancel'
         return res
+
+    def released(_req, res):
+        res.success, res.message = True, 'released from station'
+        return res
     fake.create_service(SetBool, '/test_agent_node/pause', paused)
     fake.create_service(Trigger, '/test_agent_node/cancel', nothing)
+    fake.create_service(Trigger, '/test_agent_node/release', released)
     executor = MultiThreadedExecutor()
     executor.add_node(node)
     executor.add_node(fake)
@@ -54,8 +60,10 @@ def test_every_command_answers_after_a_failed_one():
         node._run_command(Command(kind='cancel', request_id='r1', args={}))
         node._run_command(Command(kind='pause', request_id='r2', args={'paused': True}))
         node._run_command(Command(kind='cancel', request_id='r3', args={}))
+        node._run_command(Command(kind='station_release', request_id='r4', args={}))
         assert replies == [('r1', False, 'nothing to cancel'), ('r2', True, 'paused'),
-                           ('r3', False, 'nothing to cancel')]
+                           ('r3', False, 'nothing to cancel'),
+                           ('r4', True, 'released from station')]
     finally:
         executor.shutdown()
         node.shutdown()

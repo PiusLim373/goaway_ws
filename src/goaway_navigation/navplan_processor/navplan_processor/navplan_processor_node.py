@@ -11,7 +11,8 @@ new_map_id differs from its map_id is where the robot relocalizes into the next 
 the route is cut there: that segment ends on the msw with end_action map_switching, and the
 next starts with the msw's copy in the new map (new_map_id, new_map_pose). Maps are named by
 map_id (uuid); messages show 'name (id8)'. An msw naming
-its own map is a plain pass-through. The last segment ends idle.
+its own map is a plain pass-through. The last segment ends with the plan's end_action
+(idle, wait, station or charge), which yasmin turns into the state it lands in.
 
 WHY A SEPARATE NODE. The checks are about the plan rather than about navigation: does it
 start on the map the robot is localized on, does every map change go through an msw, is the
@@ -42,18 +43,46 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
-from htxgrrt_msgs.msg import RobotMainStatus, Route, RouteSegment, Waypoint
+from htxgrrt_msgs.msg import NavigationPlan, RobotMainStatus, Route, RouteSegment, Waypoint
 from htxgrrt_msgs.srv import NavigationPlanTrigger, RouteTrigger
 from map_manager.map_store import is_map_id, MapStore
 
 # States in which the robot is free to take on a new plan. Everything else is either busy
-# (navigating), not ready (unlocalized), handed to the operator (paused), or broken (error).
+# (navigating), not ready (unlocalized), handed to the operator (paused), broken (error), or
+# doing a task (station, until /station_release).
 # The operator is expected to cancel and wait for `canceled` before sending the next plan.
 ACCEPTING_STATES = frozenset({
     RobotMainStatus.IDLE,
     RobotMainStatus.CANCELED,
     RobotMainStatus.NAVIGATION_FAILED,
+    RobotMainStatus.WAITING,
+    RobotMainStatus.CHARGING,
 })
+
+END_ACTIONS = (NavigationPlan.IDLE, NavigationPlan.WAIT, NavigationPlan.STATION,
+               NavigationPlan.CHARGE)
+
+
+def state_refusal(navigation_state):
+    """Why a plan may not start from navigation_state, or None."""
+    if navigation_state in ACCEPTING_STATES:
+        return None
+    if navigation_state == RobotMainStatus.STATION:
+        return 'robot is at a station; release it (/station_release) first'
+    return (f"robot is '{navigation_state}'; cancel the current goal and wait for "
+            f"'{RobotMainStatus.CANCELED}' first")
+
+
+def check_end_action(end_action, waypoints):
+    """Why end_action is not valid for these waypoints, or None."""
+    if not end_action:
+        return f"plan has no end_action (one of {', '.join(END_ACTIONS)})"
+    if end_action not in END_ACTIONS:
+        return f"unknown end_action '{end_action}' (one of {', '.join(END_ACTIONS)})"
+    if end_action == NavigationPlan.CHARGE and waypoints[-1].type != Waypoint.CHARGER:
+        return 'end_action charge needs the last waypoint to be a charger'
+    return None
+
 
 def pose_unset(pose):
     """True for a pose the sender left out.
@@ -121,8 +150,12 @@ def check_waypoints(waypoints, current_map, map_exists, label=_quoted):
     return None
 
 
-def build_route(waypoints):
-    """One segment per map, cut at each switching msw. Assumes check_waypoints passed."""
+def build_route(waypoints, end_action=NavigationPlan.IDLE):
+    """One segment per map, cut at each switching msw; the last ends with end_action.
+
+    Assumes check_waypoints and check_end_action passed. The plan's end_action values are
+    the same strings as RouteSegment's.
+    """
     route = Route()
     segment = RouteSegment()
     for wp in waypoints:
@@ -136,7 +169,7 @@ def build_route(waypoints):
         arrival.map_id = wp.new_map_id
         arrival.pose = copy.deepcopy(wp.new_map_pose)
         segment = RouteSegment(waypoints=[arrival])
-    segment.end_action = RouteSegment.IDLE
+    segment.end_action = end_action
     route.route_segments.append(segment)
     return route
 
@@ -245,9 +278,13 @@ class NavplanProcessorNode(Node):
         if status.localization_status != RobotMainStatus.LOCALIZED:
             return f"robot is not localized (localization_status '{status.localization_status}')"
 
-        if status.navigation_state not in ACCEPTING_STATES:
-            return (f"robot is '{status.navigation_state}'; cancel the current goal and wait "
-                    f"for '{RobotMainStatus.CANCELED}' first")
+        reason = state_refusal(status.navigation_state)
+        if reason is not None:
+            return reason
+
+        reason = check_end_action(plan.end_action, plan.waypoints)
+        if reason is not None:
+            return reason
 
         return check_waypoints(plan.waypoints, status.current_map_id, self._store.exists,
                                self._store.label)
@@ -264,7 +301,7 @@ class NavplanProcessorNode(Node):
             self.get_logger().warn(f'navplan {plan.navplan_id} rejected: {reason}')
             return response
 
-        route = build_route(plan.waypoints)
+        route = build_route(plan.waypoints, plan.end_action)
         ok, result = self._call_and_wait(
             self._execute_client, RouteTrigger.Request(navigation_plan=plan, route=route),
             '/execute_route')
@@ -286,7 +323,8 @@ class NavplanProcessorNode(Node):
 
         response.success = True
         response.message = (f'navplan {plan.navplan_id} accepted ({len(plan.waypoints)} '
-                            f'waypoints, {len(route.route_segments)} segments)')
+                            f'waypoints, {len(route.route_segments)} segments, ends '
+                            f'{plan.end_action})')
         self.get_logger().info(response.message)
         return response
 

@@ -5,6 +5,7 @@ import { TONE } from './lib/tone'
 const NAV_STATE_TONE = {
   idle: 'neutral', navigating: 'ok', map_switching: 'busy', paused: 'warn', canceled: 'warn',
   error: 'bad', unlocalized: 'bad', navigation_failed: 'bad',
+  waiting: 'warn', station: 'busy', charging: 'ok',
 }
 const LOC_TONE = {
   not_started: 'warn', pending: 'busy', localized: 'ok', failed: 'bad', localization_lost: 'bad',

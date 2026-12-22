@@ -25,6 +25,37 @@ import { CANVAS_TYPE, SWITCH_TEXT } from './lib/routeStyle'
 import { TONE } from './lib/tone'
 import './tester.css'
 
+// What the robot does once the route is done (NavigationPlan.end_action).
+const END_ACTIONS = [
+  { value: 'idle', label: 'Idle', hint: 'Free for the next route' },
+  { value: 'wait', label: 'Wait', hint: 'Waiting for its path to clear; takes the next route' },
+  { value: 'station', label: 'Station', hint: 'Stays for a task: refuses routes until released' },
+  { value: 'charge', label: 'Charge', hint: 'Charges (placeholder); needs a charger waypoint last' },
+]
+
+function EndActionPicker({ value, onChange, chargerLast }) {
+  return (
+    <label className="val-mono" style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, color: 'var(--text-dim)' }}>
+      ENDS
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        title={END_ACTIONS.find((a) => a.value === value)?.hint}
+        style={{
+          fontFamily: 'var(--font-mono)', fontSize: 11, padding: '3px 6px', borderRadius: 4,
+          background: 'var(--panel-bg)', color: 'var(--text-h)', border: '1px solid var(--border)',
+        }}
+      >
+        {END_ACTIONS.map((a) => (
+          <option key={a.value} value={a.value} disabled={a.value === 'charge' && !chargerLast} title={a.hint}>
+            {a.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 const STATUS_TOPIC = '/robot_main_status'
 const STATUS_TYPE = 'htxgrrt_msgs/RobotMainStatus'
 // A scan older than this is treated as lost: no longer drawn, and flagged on the map.
@@ -511,6 +542,7 @@ export function NavplanTesterPage() {
 
   const problems = useMemo(() => validateRoute(rows, robotMap || null), [rows, robotMap])
   const [confirm, setConfirm] = useState(null)   // the plan awaiting confirmation
+  const [endAction, setEndAction] = useState('idle')
 
   function handleSend() {
     if (problems.length || busy) return
@@ -525,7 +557,7 @@ export function NavplanTesterPage() {
   }
 
   function handleConfirmSend() {
-    const plan = confirm
+    const plan = { ...confirm, endAction }
     setConfirm(null)
     setBusy(true); setResult(null)
     sendNavplan(plan,
@@ -1006,6 +1038,13 @@ export function NavplanTesterPage() {
         mapLabel={mapLabel}
         onCancel={() => setConfirm(null)}
         onConfirm={handleConfirmSend}
+        extra={(
+          <EndActionPicker
+            value={endAction}
+            onChange={setEndAction}
+            chargerLast={confirm?.waypoints.at(-1)?.type === 'charger'}
+          />
+        )}
       />
 
       {/* The dashboard's own footer, for its e-stop. Its page tabs drive App.jsx's in-memory

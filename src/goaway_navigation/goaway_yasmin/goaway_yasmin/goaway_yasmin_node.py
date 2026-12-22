@@ -9,30 +9,41 @@ answer to "what is the robot allowed to do right now".
 
                   localization_status == localized
    UNLOCALIZED ------------------------------------> IDLE
-        ^                                             |  /lichtblick_navgoal or a route
-        |                                             |  accepted by nav2
+        ^                                             |  /lichtblick_navgoal (IDLE only)
+        |                                             |  or a route accepted by nav2
         |  localization_lost (cancels any goal)       v
-        +----------------------------------------- NAVIGATING <--+ /lichtblick_navgoal
-        |                                          |    |    |    | (preempts in place)
-        |              succeeded --> IDLE ---------+    |    |    |
-        |              aborted   --> NAVIGATION_FAILED -+    |    |
-        |              canceled  --> CANCELED ---------------+    |
-        +-- (all three accept a new goal and go back to NAVIGATING)
+        +----------------------------------------- NAVIGATING
+        |                                          |    |    |
+        |     succeeded --> the route's end_action: |    |    |
+        |        idle -> IDLE, wait -> WAITING,     |    |    |
+        |        station -> STATION, charge -> CHARGING   |    |
+        |              aborted   --> NAVIGATION_FAILED -+    |
+        |              canceled  --> CANCELED ---------------+
+        +-- (IDLE, WAITING, CHARGING, CANCELED and NAVIGATION_FAILED take a new route)
+
+   STATION --/station_release--> IDLE   (refuses routes; pause and teleop still work)
 
    NAVIGATING --segment ends map_switching--> MAP_SWITCHING --relocalized--> NAVIGATING
    MAP_SWITCHING --failed--> NAVIGATION_FAILED if still localized, else UNLOCALIZED
 
    /system_error non-empty, from ANY of those states --> ERROR --(it goes empty)--> IDLE
 
+END ACTIONS. A route's last segment carries the plan's end_action, applied only on success. A
+one-waypoint route the robot already stands on skips nav2 and applies it at once. STATION is
+the task lock: it is held through UNLOCALIZED and ERROR (recovery returns to STATION) and
+only /station_release clears it; a restart does too (INITIALIZING -> IDLE). CHARGING is a
+placeholder for docking: it behaves like IDLE.
+
 ERROR is the sensor-fault path: whatever publishes a non-empty /system_error (nothing in
 goaway yet) cancels any active goal and refuses new ones until the flag clears. Unlike localization_lost it clears itself, so the normal case needs no
 operator action. UNLOCALIZED is exempt -- ERROR exits to IDLE, which is only safe past the
 localization gate.
 
-Two ways in to NAVIGATING. A bare /lichtblick_navgoal is one pose and preempts whatever is
-running. A route arrives on /execute_route from navplan_processor, already validated and cut
-into one segment per map, and is REFUSED unless the FSM is already waiting -- so it never
-preempts. Each segment is driven with goThroughPoses. One ending map_switching hands over to
+Two ways in to NAVIGATING. A bare /lichtblick_navgoal is one pose, taken in IDLE only and
+dropped anywhere else (never preempts). A route arrives on /execute_route from
+navplan_processor, already validated and cut into one segment per map, and is REFUSED unless
+the FSM is already waiting -- so it never preempts. Each segment is driven with
+goThroughPoses. One ending map_switching hands over to
 MAP_SWITCHING, which relocalizes onto the next segment's first waypoint through
 localization_manager's /relocalize and drives on from there. A failed switch ends the route;
 it never resumes on its own.
@@ -49,17 +60,15 @@ answered on the service alone, so it can never overwrite a running plan in
 robot_main_status's mirror.
 
 /cancel_goal is a Trigger so it can say no: refused during MAP_SWITCHING, where the
-relocalization cannot be interrupted, and "nothing to cancel" with nothing running. A goal
-arriving during NAVIGATING preempts the running one without leaving the state. One
-sequencing contract falls out of that: after /cancel_goal, the caller MUST wait for
-/yasmin_state to read CANCELED before publishing the next goal. A goal that lands while the
-cancel is still in flight is dropped -- NAVIGATING will not take it once cancelling has
-started, and CANCELED clears it on entry.
+relocalization cannot be interrupted, and "nothing to cancel" with nothing running. After
+/cancel_goal, the caller MUST wait for /yasmin_state to read CANCELED before sending the next
+goal or route.
 
-IDLE, CANCELED and NAVIGATION_FAILED are three instances of one state class differing only
-in the name they publish -- they are the same waiting behaviour, and keeping them separate is
-what makes the viewer diagram show how the robot got there. All three drop to UNLOCALIZED
-whenever localization_status is not localized, so a failed relocalize cannot leave the robot
+IDLE, CANCELED, NAVIGATION_FAILED, WAITING and CHARGING are instances of one state class
+differing only in the name they publish -- they are the same waiting behaviour, and keeping
+them separate is what makes the viewer diagram show how the robot got there. All of them
+drop to UNLOCALIZED whenever localization_status is not localized, so a failed relocalize
+cannot leave the robot
 waiting for goals without a fix.
 
 THREADING. Two nodes are in play and they are spun completely differently:
@@ -77,6 +86,7 @@ isTaskComplete() poll in NavigatingState. /relocalize is called from the FSM thr
 YasminNode's executor completes its future.
 """
 
+import math
 import threading
 import time
 
@@ -85,8 +95,10 @@ import yasmin
 from geometry_msgs.msg import PoseStamped
 from nav2_simple_commander.robot_navigator import BasicNavigator, TaskResult
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile
+from rclpy.time import Time
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
+from tf2_ros import Buffer, TransformException, TransformListener
 from htxgrrt_msgs.msg import (NavigationPlan, NavigationPlanProgress, RobotMainStatus, Route,
                               RouteSegment)
 from htxgrrt_msgs.srv import RelocalizeTrigger, RouteTrigger
@@ -127,7 +139,49 @@ NAVPLAN_ACCEPTING_STATES = frozenset({
     RobotMainStatus.IDLE,
     RobotMainStatus.CANCELED,
     RobotMainStatus.NAVIGATION_FAILED,
+    RobotMainStatus.WAITING,
+    RobotMainStatus.CHARGING,
 })
+
+# A route's end_action -> the FSM outcome that lands in its state. Anything else ends idle.
+END_OUTCOMES = {
+    RouteSegment.IDLE: 'idle',
+    RouteSegment.WAIT: 'wait',
+    RouteSegment.STATION: 'station',
+    RouteSegment.CHARGE: 'charge',
+}
+END_TRANSITIONS = {'idle': 'IDLE', 'wait': 'WAITING', 'station': 'STATION',
+                   'charge': 'CHARGING'}
+
+# "Already there" for a one-waypoint route: nav2's general_goal_checker tolerances.
+XY_TOLERANCE_M = 0.25
+YAW_TOLERANCE_RAD = 0.25
+MAP_FRAME = 'map'
+BASE_FRAME = 'base_footprint'
+
+
+def yaw_of(pose):
+    """Yaw of a Pose's orientation (rad)."""
+    q = pose.orientation
+    return math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+
+
+def already_there(robot, goal, xy_tol, yaw_tol):
+    """True when robot (x, y, yaw) or None is within tolerance of goal (a Pose)."""
+    if robot is None:
+        return False
+    x, y, yaw = robot
+    if math.hypot(goal.position.x - x, goal.position.y - y) > xy_tol:
+        return False
+    d = (yaw_of(goal) - yaw + math.pi) % (2.0 * math.pi) - math.pi
+    return abs(d) <= yaw_tol
+
+
+def end_outcome(route):
+    """FSM outcome for a finished route (None = a bare navgoal): its last end_action."""
+    if route is None or not route.route_segments:
+        return 'idle'
+    return END_OUTCOMES.get(route.route_segments[-1].end_action, 'idle')
 
 
 class NavContext:
@@ -149,9 +203,8 @@ class NavContext:
         self._cancel_requested = False
         # Non-empty is the fault, and the string is the reason. Empty means healthy.
         self._system_error = ''
-        # Routes get their own slot rather than sharing _pending_goal: a navgoal preempts a
-        # running goal, a route is refused unless the robot is already waiting, so the two
-        # are consumed in different places and must not overwrite each other.
+        # Routes get their own slot rather than sharing _pending_goal, so a navgoal and a
+        # route landing in the same tick cannot overwrite each other.
         self._pending_route = None   # (NavigationPlan, Route)
         self._active_navplan = None
         # What publish_state last published. The FSM thread is the only writer.
@@ -162,6 +215,8 @@ class NavContext:
         self._wake = threading.Event()
 
         self._c2_status = ''
+        # STATION's task lock. Survives UNLOCALIZED and ERROR; cleared by /station_release.
+        self._station = False
 
         self.route = None
         self.segment = 0
@@ -201,6 +256,10 @@ class NavContext:
         # navplan_processor forwards validated routes here.
         self.node.create_service(RouteTrigger, '/execute_route', self._execute_route_cb)
         self._relocalize_cli = self.node.create_client(RelocalizeTrigger, '/relocalize')
+        self.node.create_service(Trigger, '/station_release', self._station_release_cb)
+        # Robot pose for the already-there check; YasminNode's executor spins the listener.
+        self._tf = Buffer()
+        self._tf_listener = TransformListener(self._tf, self.node)
         self._handshake_cli = self.node.create_client(Trigger, '/c2_handshake')
 
     # -- callbacks: flags only, never a navigator call -------------------------
@@ -218,8 +277,22 @@ class NavContext:
 
     def _navgoal_cb(self, msg):
         with self._lock:
-            self._pending_goal = msg
+            state = self._state
+            if state == RobotMainStatus.IDLE:
+                self._pending_goal = msg
+        if state != RobotMainStatus.IDLE:
+            yasmin.YASMIN_LOG_WARN(f"/lichtblick_navgoal dropped: robot is '{state}' (idle only)")
+            return
         self._wake.set()
+
+    def _station_release_cb(self, request, response):
+        with self._lock:
+            held, self._station = self._station, False
+        self._wake.set()
+        response.success = True
+        response.message = 'released from station' if held else 'not at a station'
+        yasmin.YASMIN_LOG_INFO(f'/station_release: {response.message}')
+        return response
 
     def _system_error_cb(self, msg):
         with self._lock:
@@ -272,6 +345,8 @@ class NavContext:
             state = self._state
             if not route.route_segments or not route.route_segments[0].waypoints:
                 reason = 'route has no waypoints'
+            elif state == RobotMainStatus.STATION:
+                reason = 'robot is at a station; release it (/station_release) first'
             elif state not in NAVPLAN_ACCEPTING_STATES:
                 reason = f"robot is '{state}'; cancel the current goal first"
             elif self._pending_route is not None:
@@ -327,6 +402,34 @@ class NavContext:
     def is_localized(self):
         with self._lock:
             return self._localized
+
+    def hold_station(self):
+        with self._lock:
+            self._station = True
+
+    def station_held(self):
+        with self._lock:
+            return self._station
+
+    def robot_pose(self):
+        """(x, y, yaw) of the robot in the map frame, or None without a transform."""
+        try:
+            t = self._tf.lookup_transform(MAP_FRAME, BASE_FRAME, Time()).transform
+        except TransformException:
+            return None
+        q = t.rotation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        return t.translation.x, t.translation.y, yaw
+
+    def finish_route(self):
+        """Complete the route (or bare goal) and return the outcome its end_action names."""
+        outcome = end_outcome(self.route)
+        if outcome == 'station':
+            # Held before COMPLETED goes out, so a release racing the arrival is not lost.
+            self.hold_station()
+        self.end_route(NavigationPlan.COMPLETED)
+        yasmin.YASMIN_LOG_INFO(f'Goal reached; ends {outcome}')
+        return outcome
 
     def localization_lost(self):
         with self._lock:
@@ -579,7 +682,7 @@ class UnlocalizedState(State):
     """Waits for localization_manager to report a successful fix."""
 
     def __init__(self, ctx):
-        super().__init__(['localized'])
+        super().__init__(['localized', 'station'])
         self.ctx = ctx
         self.set_description(
             'Holds until /localization_status reports localized. Entered at startup and '
@@ -592,7 +695,7 @@ class UnlocalizedState(State):
         self.ctx.publish_state(RobotMainStatus.UNLOCALIZED)
         while rclpy.ok() and not self.is_canceled():
             if self.ctx.is_localized():
-                return 'localized'
+                return 'station' if self.ctx.station_held() else 'localized'
             self.ctx.wait_tick()
         return 'localized'
 
@@ -605,7 +708,8 @@ class WaitForGoalState(State):
     """
 
     def __init__(self, ctx, state_name):
-        super().__init__(['goal_accepted', 'localization_lost', 'system_error'])
+        super().__init__(['goal_accepted', 'localization_lost', 'system_error',
+                          *END_TRANSITIONS])
         self.ctx = ctx
         self.state_name = state_name
         self.set_description(
@@ -641,8 +745,10 @@ class WaitForGoalState(State):
             # Routes are only ever started from here -- /execute_route refuses one unless
             # the FSM is already in a waiting state, so NAVIGATING never sees one arrive.
             pending = self.ctx.take_route()
-            if pending is not None and self._start_route(pending[1]):
-                return 'goal_accepted'
+            if pending is not None:
+                outcome = self._start_route(pending[1])
+                if outcome is not None:
+                    return outcome
 
             goal = self.ctx.take_goal()
             if goal is None:
@@ -665,19 +771,73 @@ class WaitForGoalState(State):
         return 'localization_lost'
 
     def _start_route(self, route):
-        """Dispatch the route's first segment. Returns True if nav2 accepted it."""
+        """Dispatch the route's first segment: the outcome to take, or None to keep waiting.
+
+        A one-waypoint route the robot already stands on skips nav2 and ends at once.
+        """
         self.ctx.start_route(route)
+        segs = route.route_segments
+        if len(segs) == 1 and len(segs[0].waypoints) == 1 and already_there(
+                self.ctx.robot_pose(), segs[0].waypoints[0].pose, XY_TOLERANCE_M,
+                YAW_TOLERANCE_RAD):
+            yasmin.YASMIN_LOG_INFO("Already at the route's only waypoint; skipping nav2")
+            self.ctx.publish_navplan_status(NavigationPlan.EXECUTING)
+            return self.ctx.finish_route()
         result = self.ctx.dispatch_segment(0)
         if result == 'ok':
             self.ctx.publish_navplan_status(NavigationPlan.EXECUTING)
-            return True
+            return 'goal_accepted'
         if result == 'rejected':
             yasmin.YASMIN_LOG_WARN('nav2 rejected the route; still waiting')
             self.ctx.end_route(NavigationPlan.REJECTED)
         else:
             yasmin.YASMIN_LOG_ERROR('Route not dispatched; dropping it')
             self.ctx.end_route(NavigationPlan.ERRORED)
-        return False
+        return None
+
+
+class ChargingState(WaitForGoalState):
+    """CHARGING: the IDLE behaviour plus a dummy charge, until charger docking exists."""
+
+    def __init__(self, ctx):
+        super().__init__(ctx, RobotMainStatus.CHARGING)
+        self.set_description(
+            'Reached a charger: dummy charge (no docking yet). Takes a new route like IDLE.')
+
+    def execute(self, blackboard: Blackboard) -> str:
+        yasmin.YASMIN_LOG_INFO('Charging (dummy: no docking yet)')
+        return super().execute(blackboard)
+
+
+class StationState(State):
+    """At a station doing a task: refuses routes and goals until /station_release."""
+
+    def __init__(self, ctx):
+        super().__init__(['released', 'localization_lost', 'system_error'])
+        self.ctx = ctx
+        self.set_description(
+            'Publishes "station" and refuses routes until /station_release (-> IDLE). Pause '
+            'and teleop still work. The hold survives UNLOCALIZED and ERROR.')
+
+    def execute(self, blackboard: Blackboard) -> str:
+        self.ctx.clear_pending_goal()
+        self.ctx.clear_cancel()
+        if not self.ctx.station_held():
+            return 'released'
+        self.ctx.publish_state(RobotMainStatus.STATION)
+        while rclpy.ok() and not self.is_canceled():
+            if not self.ctx.station_held():
+                yasmin.YASMIN_LOG_INFO('Released from station')
+                return 'released'
+            if not self.ctx.is_localized():
+                yasmin.YASMIN_LOG_WARN('Not localized at a station; holding the station')
+                return 'localization_lost'
+            reason = self.ctx.system_error()
+            if reason:
+                yasmin.YASMIN_LOG_ERROR(f'System error at a station: {reason}')
+                return 'system_error'
+            self.ctx.wait_tick()
+        return 'released'
 
 
 class SystemErrorState(State):
@@ -688,7 +848,7 @@ class SystemErrorState(State):
     """
 
     def __init__(self, ctx):
-        super().__init__(['recovered', 'localization_lost'])
+        super().__init__(['recovered', 'station', 'localization_lost'])
         self.ctx = ctx
         self.set_description(
             'Publishes "error" and holds until /system_error goes empty. Any goal that '
@@ -704,7 +864,7 @@ class SystemErrorState(State):
                 return 'localization_lost'
             if not self.ctx.system_error():
                 yasmin.YASMIN_LOG_INFO('System error cleared')
-                return 'recovered'
+                return 'station' if self.ctx.station_held() else 'recovered'
             self.ctx.wait_tick()
 
         return 'recovered'
@@ -715,11 +875,11 @@ class NavigatingState(State):
 
     def __init__(self, ctx):
         super().__init__(
-            ['succeeded', 'map_switch', 'aborted', 'canceled', 'localization_lost',
+            [*END_TRANSITIONS, 'map_switch', 'aborted', 'canceled', 'localization_lost',
              'system_error'])
         self.ctx = ctx
         self.set_description(
-            'Polls the active nav2 goal. Swaps in a new /lichtblick_navgoal by preemption. '
+            "Polls the active nav2 goal; on success lands in the route's end_action state. "
             'Cancels on /cancel_goal, lost localization or /system_error, and reports the '
             'reason. A route segment ending map_switching hands over to MAP_SWITCHING.')
 
@@ -749,34 +909,9 @@ class NavigatingState(State):
                     yasmin.YASMIN_LOG_INFO(f'Cancelling nav2 goal ({cancel_reason})')
                     self.ctx.navigator.cancelTask()
 
-            # A new goal replaces the running one in place. nav2 preempts server-side and
-            # the tree's GlobalUpdatedGoal fires a replan; the state stays NAVIGATING.
-            # Skipped once cancelling has started -- a cancel in flight always wins.
-            if cancel_reason is None:
-                new_goal = self.ctx.take_goal()
-                if new_goal is not None:
-                    if not self.ctx.nav_server_ready(self.ctx.navigator.nav_to_pose_client):
-                        # goToPose() would block forever waiting for the server.
-                        yasmin.YASMIN_LOG_ERROR(
-                            'NavigateToPose action server unavailable; abandoning goal')
-                        self.ctx.end_route(NavigationPlan.ERRORED)
-                        return 'aborted'
-                    # goToPose() overwrites goal_handle before checking `accepted`, so a
-                    # rejection must restore it or cancelTask() stops the rejected handle
-                    # and nav2 keeps driving the old goal.
-                    prev_handle = self.ctx.navigator.goal_handle
-                    if self.ctx.navigator.goToPose(new_goal):
-                        yasmin.YASMIN_LOG_INFO('New goal preempted the active one')
-                        # A bare navgoal that preempts a route abandons it. Report that now,
-                        # or the plan would sit at "executing" forever, and forget the route
-                        # so the navgoal's success cannot resume it.
-                        self.ctx.end_route(NavigationPlan.CANCELLED)
-                    else:
-                        self.ctx.navigator.goal_handle = prev_handle
-                        yasmin.YASMIN_LOG_WARN(
-                            'nav2 rejected the new goal; cancelling the active one')
-                        cancel_reason = 'goal_rejected'
-                        self.ctx.navigator.cancelTask()
+            # Navgoals are taken in IDLE only; one left over from the same tick is stale.
+            if self.ctx.take_goal() is not None:
+                yasmin.YASMIN_LOG_WARN('/lichtblick_navgoal dropped: already navigating')
 
             # Spins internally with timeout_sec=0.10, so this call IS the loop pace.
             if self.ctx.navigator.isTaskComplete():
@@ -793,16 +928,11 @@ class NavigatingState(State):
             yasmin.YASMIN_LOG_ERROR(f'System error mid-goal; goal cancelled: {error_text}')
             self.ctx.end_route(NavigationPlan.ERRORED)
             return 'system_error'
-        if cancel_reason == 'goal_rejected':
-            self.ctx.end_route(NavigationPlan.ERRORED)
-            return 'aborted'
         if result == TaskResult.SUCCEEDED:
             if self.ctx.route_continues():
                 yasmin.YASMIN_LOG_INFO(f'Route segment {self.ctx.segment} reached')
                 return 'map_switch'
-            yasmin.YASMIN_LOG_INFO('Goal reached')
-            self.ctx.end_route(NavigationPlan.COMPLETED)
-            return 'succeeded'
+            return self.ctx.finish_route()
         if result == TaskResult.CANCELED:
             yasmin.YASMIN_LOG_INFO('Goal canceled')
             self.ctx.end_route(NavigationPlan.CANCELLED)
@@ -818,7 +948,7 @@ class MapSwitchingState(State):
 
     def __init__(self, ctx):
         super().__init__(
-            ['switched', 'completed', 'canceled', 'failed', 'localization_lost',
+            ['switched', *END_TRANSITIONS, 'canceled', 'failed', 'localization_lost',
              'system_error'])
         self.ctx = ctx
         self.set_description(
@@ -862,8 +992,7 @@ class MapSwitchingState(State):
         if result == 'empty':
             # The route ended on the map-switch waypoint itself.
             yasmin.YASMIN_LOG_INFO('Route completed on the new map')
-            self.ctx.end_route(NavigationPlan.COMPLETED)
-            return 'completed'
+            return self.ctx.finish_route()
         self.ctx.end_route(NavigationPlan.ERRORED)
         return 'failed'
 
@@ -882,12 +1011,13 @@ def main():
         'goal_accepted': 'NAVIGATING',
         'localization_lost': 'UNLOCALIZED',
         'system_error': 'ERROR',
+        **END_TRANSITIONS,
     }
 
     sm.add_state('INITIALIZING', InitializingState(ctx),
                  transitions={'ready': 'UNLOCALIZED'})
     sm.add_state('UNLOCALIZED', UnlocalizedState(ctx),
-                 transitions={'localized': 'IDLE'})
+                 transitions={'localized': 'IDLE', 'station': 'STATION'})
     sm.add_state('IDLE', WaitForGoalState(ctx, RobotMainStatus.IDLE),
                  transitions=idle_transitions)
     sm.add_state('CANCELED', WaitForGoalState(ctx, RobotMainStatus.CANCELED),
@@ -895,16 +1025,26 @@ def main():
     sm.add_state('NAVIGATION_FAILED',
                  WaitForGoalState(ctx, RobotMainStatus.NAVIGATION_FAILED),
                  transitions=idle_transitions)
+    sm.add_state('WAITING', WaitForGoalState(ctx, RobotMainStatus.WAITING),
+                 transitions=idle_transitions)
+    sm.add_state('CHARGING', ChargingState(ctx), transitions=idle_transitions)
+    sm.add_state('STATION', StationState(ctx),
+                 transitions={
+                     'released': 'IDLE',
+                     'localization_lost': 'UNLOCALIZED',
+                     'system_error': 'ERROR',
+                 })
     # Back to IDLE, not to wherever we came from: ERROR is only reachable from states that
     # are already past the localization gate, so IDLE is always a safe landing.
     sm.add_state('ERROR', SystemErrorState(ctx),
                  transitions={
                      'recovered': 'IDLE',
+                     'station': 'STATION',
                      'localization_lost': 'UNLOCALIZED',
                  })
     sm.add_state('NAVIGATING', NavigatingState(ctx),
                  transitions={
-                     'succeeded': 'IDLE',
+                     **END_TRANSITIONS,
                      'map_switch': 'MAP_SWITCHING',
                      'aborted': 'NAVIGATION_FAILED',
                      'canceled': 'CANCELED',
@@ -914,7 +1054,7 @@ def main():
     sm.add_state('MAP_SWITCHING', MapSwitchingState(ctx),
                  transitions={
                      'switched': 'NAVIGATING',
-                     'completed': 'IDLE',
+                     **END_TRANSITIONS,
                      'canceled': 'CANCELED',
                      'failed': 'NAVIGATION_FAILED',
                      'localization_lost': 'UNLOCALIZED',

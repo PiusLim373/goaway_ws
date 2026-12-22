@@ -16,7 +16,7 @@ import re
 
 from htxgrrt_robot_agent.c2_link import TOPIC_PREFIX
 
-KINDS = ('relocalize', 'navplan', 'pause', 'cancel', 'photos')
+KINDS = ('relocalize', 'navplan', 'pause', 'cancel', 'photos', 'station_release')
 REQUEST_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 PHOTO_PATH_PREFIX = '/api/fleet/photos/'
 MAP_FRAME = 'map'
@@ -48,6 +48,8 @@ def _check_args(kind, args):
         wps = args.get('waypoints')
         if not isinstance(wps, list) or not wps or not all(isinstance(w, dict) for w in wps):
             raise ValueError('waypoints must be a non-empty list of objects')
+        if not isinstance(args.get('end_action', ''), str):
+            raise ValueError('end_action must be a string')
     elif kind == 'pause':
         if not isinstance(args.get('paused'), bool):
             raise ValueError('paused must be true or false')
@@ -104,7 +106,8 @@ def relocalize_request(args):
 def navplan_request(args, now_iso):
     """Build the NavigationPlanTrigger request."""
     return {'navigation_plan': {'navplan_id': args['navplan_id'], 'timestamp': now_iso,
-                                'status': 'created', 'waypoints': args['waypoints']}}
+                                'status': 'created', 'waypoints': args['waypoints'],
+                                'end_action': args.get('end_action', '')}}
 
 
 def reply_payload(request_id, success, message, **extra):

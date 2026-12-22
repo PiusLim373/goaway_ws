@@ -49,6 +49,7 @@ from map_manager.map_store import MapStore
 # of recovering -- excluding it deadlocks a fault that the automatic restart could not clear.
 #
 # MAP_SWITCHING is goaway_yasmin itself relocalizing between route segments, robot stopped.
+# WAITING, STATION and CHARGING are where a route ended, robot stopped.
 ALLOWED_STATES = frozenset({
     RobotMainStatus.UNLOCALIZED,
     RobotMainStatus.IDLE,
@@ -57,6 +58,9 @@ ALLOWED_STATES = frozenset({
     RobotMainStatus.PAUSED,
     RobotMainStatus.ERROR,
     RobotMainStatus.MAP_SWITCHING,
+    RobotMainStatus.WAITING,
+    RobotMainStatus.STATION,
+    RobotMainStatus.CHARGING,
 })
 # INITIALIZING (C2 handshake, maps may still be syncing) is refused. It is read from
 # /yasmin_state directly: the status shows PAUSED over it while the robot is paused.

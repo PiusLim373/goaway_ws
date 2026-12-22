@@ -48,7 +48,8 @@ export function relocalize({ mapName, x, y, yaw }, onResult, onError) {
  * onResult fires on TRANSPORT success, so a validation rejection arrives there with
  * success:false and the reason in message — branch on it.
  */
-export function sendNavplan({ navplanId, waypoints }, onResult, onError) {
+// endAction: idle | wait | station | charge (NavigationPlan.end_action, required).
+export function sendNavplan({ navplanId, waypoints, endAction }, onResult, onError) {
   callRosService(
     '/navigation_plan',
     'htxgrrt_msgs/srv/NavigationPlanTrigger',
@@ -58,6 +59,7 @@ export function sendNavplan({ navplanId, waypoints }, onResult, onError) {
         timestamp: new Date().toISOString(),
         status: 'created',
         waypoints,
+        end_action: endAction,
       },
     },
     onResult,

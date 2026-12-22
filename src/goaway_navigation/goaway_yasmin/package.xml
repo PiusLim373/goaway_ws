@@ -13,6 +13,7 @@
   <exec_depend>std_srvs</exec_depend>
   <exec_depend>htxgrrt_msgs</exec_depend>
   <exec_depend>nav2_simple_commander</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
 
   <!-- yasmin is GPL-3.0, unlike the BSD nav2/ROS stack around it. Relevant if goaway is
        ever distributed outside the team. -->

@@ -1,6 +1,7 @@
 import { Fragment, useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { publishQuadrupedCmdVel, callService, subscribe } from '../../services/rosbridge'
+import { publishQuadrupedCmdVel, callService, subscribe, releaseStation } from '../../services/rosbridge'
 import { useTopicActivity } from '../../hooks/useTopicActivity'
+import { useYasminState } from '../../hooks/useYasminState'
 import { GearShift } from '../ui/GearShift'
 import { SpeedSelector } from '../ui/SpeedSelector'
 import { HeightMapLegend, LEGEND_W } from '../ui/HeightMapLegend'
@@ -153,6 +154,12 @@ const bannerStyle = (color) => ({
   borderBottom: '1px solid var(--border)',
 })
 
+const RELEASE_CONFIRM = {
+  title: 'Release the robot from its station',
+  body: 'It becomes available again: C2 may then send it on a new route and move it on its '
+    + 'own. Only release it once its task here is done.',
+}
+
 // SAFETY switch (same look as the locomotion switch, smaller) and its hint, a strip across the
 // driving row. While a command is held back after an obstacle, the alert takes the hint's place.
 const SAFETY_HINT = 'Struggling to walk on non-flat ground (ramps, stairs)? Turn safety off.'
@@ -235,6 +242,9 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
   const [pendingPolicy, setPendingPolicy] = useState(null)
   const [switching, setSwitching] = useState(null)   // { target, since } while a switch runs
   const [serviceStatus, setServiceStatus] = useState({ loading: false, lastResult: null })
+  // STATION: a route ended here for a task. Read from yasmin, so it still shows while paused.
+  const atStation = useYasminState() === 'station'
+  const [releaseOpen, setReleaseOpen] = useState(false)
   const [joyDisplay, setJoyDisplay] = useState({ x: 0, y: 0, yaw: 0 })
 
   // isMovingRef doubles as edge-detection (read as "was moving" before each update) and as
@@ -527,6 +537,15 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
     setModalOpen(true)
   }
 
+  function confirmRelease() {
+    setReleaseOpen(false)
+    setServiceStatus({ loading: true, lastResult: null })
+    releaseStation(
+      (res) => setServiceStatus({ loading: false, lastResult: res.message ?? 'Released' }),
+      (err) => setServiceStatus({ loading: false, lastResult: `Release failed: ${err}` }),
+    )
+  }
+
   function confirmModal() {
     setModalOpen(false)
     if (pendingPolicy) {
@@ -639,6 +658,15 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
         onCancel={() => { setModalOpen(false); setPendingMode(null); setPendingPolicy(null) }}
       />
 
+      <WarningModal
+        open={releaseOpen}
+        heading="STATION RELEASE WARNING"
+        title={RELEASE_CONFIRM.title}
+        body={RELEASE_CONFIRM.body}
+        onConfirm={confirmRelease}
+        onCancel={() => setReleaseOpen(false)}
+      />
+
       <div className="panel flex flex-col h-full" style={{ overflow: 'hidden', position: 'relative' }}>
         {/* Title bar */}
         <div className="panel-header">
@@ -727,6 +755,20 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
           </div>
         )}
 
+        {/* Paused at a station (teleop): the blocker is gone, so the release lives here. */}
+        {atStation && !blocked && (
+          <div style={{ ...bannerStyle('var(--accent-blue)'), display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ flex: 1, minWidth: 0 }}>AT STATION — C2 WILL NOT MOVE IT UNTIL RELEASED</span>
+            <button
+              onClick={() => setReleaseOpen(true)}
+              className="btn-icon"
+              style={{ padding: '2px 10px', fontSize: 10, flexShrink: 0 }}
+            >
+              Release Station
+            </button>
+          </div>
+        )}
+
         {/* Top and middle: everything the blocked overlay covers. Scoped to the control
             surfaces rather than the whole panel so the joint temps stay readable while nav drives. */}
         <div className="flex flex-col flex-1 min-h-0" style={{ position: 'relative' }}>
@@ -755,13 +797,29 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
                 Navigation currently owns the robot. Pause it to take manual control —
                 navigation's velocity is dropped while paused.
               </div>
-              <button
-                onClick={onPause}
-                className="btn-icon"
-                style={{ padding: '8px 20px', fontSize: 12 }}
-              >
-                ⏸ Pause Robot
-              </button>
+              {atStation && (
+                <div style={{ fontSize: 11, lineHeight: 1.6, maxWidth: 300, color: 'var(--accent-blue)' }}>
+                  At a station: C2 will not move it until it is released.
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                <button
+                  onClick={onPause}
+                  className="btn-icon"
+                  style={{ padding: '8px 20px', fontSize: 12 }}
+                >
+                  ⏸ Pause Robot
+                </button>
+                {atStation && (
+                  <button
+                    onClick={() => setReleaseOpen(true)}
+                    className="btn-icon"
+                    style={{ padding: '8px 20px', fontSize: 12 }}
+                  >
+                    Release Station
+                  </button>
+                )}
+              </div>
             </div>
           )}
 
