@@ -204,7 +204,7 @@ global_costmap:
       global_frame: map
       robot_base_frame: base_footprint
       footprint: "[ [0.38, 0.16], [0.38, -0.16], [-0.34, -0.16], [-0.34, 0.16] ]"
-      resolution: 0.05
+      resolution: 0.02             # follows the loaded map (StaticLayer); local stays 0.05
       track_unknown_space: true
       plugins: ["static_layer", "stvl_layer", "inflation_layer"]
       static_layer:
@@ -213,7 +213,7 @@ global_costmap:
       stvl_layer:
         plugin: "spatio_temporal_voxel_layer/SpatioTemporalVoxelLayer"
         enabled: True
-        voxel_size: 0.05
+        voxel_size: 0.02                  # = resolution
         voxel_decay: 2.0
         decay_model: 0
         mark_threshold: 0

@@ -24,7 +24,7 @@ slam_toolbox:
     throttle_scans: 1
     transform_publish_period: 0.05  # map -> odom at 20 Hz
     map_update_interval: 2.0        # s, live map for the UI
-    resolution: 0.05
+    resolution: 0.02              # 2 cm maps (trial; was 0.05)
     restamp_tf: false
     min_laser_range: 0.3            # = the scan's range_min
     max_laser_range: 8.0            # = the scan's range_max
