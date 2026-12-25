@@ -2,9 +2,10 @@ import base64
 import json
 import math
 
+from htxgrrt_robot_agent.c2_link import C2Refused
 from htxgrrt_robot_agent.commands import (
-    frame_file_ext, KINDS, navplan_request, parse_command, photo_body, relocalize_request,
-    reply_payload, SeenIds)
+    frame_file_ext, KINDS, navplan_request, parse_command, parse_skills, photo_body,
+    relocalize_request, reply_payload, SeenIds, upload_result)
 import pytest
 
 ROBOT = 'go2_01'
@@ -29,11 +30,14 @@ VALID = {
     'cancel': {},
     'photos': {'upload_path': '/api/fleet/photos/tok_1'},
     'station_release': {},
+    'mission': {'op': 'have', 'mission_id': 'm_1'},
+    'mission_ack': {'mission_id': 'm_1', 'seq': 4},
 }
 
 
 def test_kinds():
-    assert KINDS == ('relocalize', 'navplan', 'pause', 'cancel', 'photos', 'station_release')
+    assert KINDS == ('relocalize', 'navplan', 'pause', 'cancel', 'photos', 'station_release',
+                     'mission', 'mission_ack')
 
 
 @pytest.mark.parametrize('kind', KINDS)
@@ -117,3 +121,56 @@ def test_photo_body():
     body = photo_body([('front', 'jpeg', b'\xff\xd8abc')])
     assert body == {'frames': [{'camera': 'front', 'format': 'jpeg',
                                 'data': base64.b64encode(b'\xff\xd8abc').decode()}]}
+
+
+LEG = {'mission_id': 'm_1', 'visit': 2, 'last': True}
+
+
+def test_navplan_of_a_mission():
+    cmd = parse_command(topic('navplan'), payload(**VALID['navplan'], mission=LEG), ROBOT)
+    assert cmd.args['mission'] == LEG
+    assert 'mission' not in navplan_request(cmd.args, 'now')['navigation_plan']
+
+
+@pytest.mark.parametrize('kind, bad', [
+    ('navplan', {'mission': 'm_1'}),
+    ('navplan', {'mission': {**LEG, 'visit': '2'}}),
+    ('navplan', {'mission': {**LEG, 'visit': True}}),
+    ('navplan', {'mission': {**LEG, 'last': 1}}),
+    ('mission', {'op': 'dance'}),
+    ('mission', {'op': 'leg'}),
+    ('mission', {'mission_id': ''}),
+    ('mission_ack', {'seq': 'x'}),
+    ('mission_ack', {'mission_id': None}),
+])
+def test_bad_mission_commands(kind, bad):
+    with pytest.raises(ValueError):
+        parse_command(topic(kind), payload(**{**VALID[kind], **bad}), ROBOT)
+
+
+def test_parse_skills():
+    assert parse_skills(' va, sound,,va') == ('sound', 'va')
+    assert parse_skills('') == ()
+    with pytest.raises(ValueError, match='juggle'):
+        parse_skills('va,juggle')
+
+
+@pytest.mark.parametrize('error, result', [
+    (None, 'saved'),
+    (C2Refused('gone', 404), 'refused'), (C2Refused('bad photo', 400), 'refused'),
+    (C2Refused('wrong address', 403), 'retry'), (C2Refused('later', 429), 'retry'),
+    (OSError('no route'), 'retry'), (ValueError('not JSON'), 'retry'),
+])
+def test_upload_result(error, result):
+    sent = []
+
+    def post(url, body, timeout):
+        sent.append((url, body, timeout))
+        if error is not None:
+            raise error
+        return {}
+    pose = {'map': 'm', 'x': 1.0, 'y': 2.0}
+    assert upload_result(post, 'u', [('front', 'jpeg', b'x')], 5.0, pose, 9.0, 60.0) == result
+    url, body, timeout = sent[0]
+    assert (url, timeout, body['at'], body['pose'], body['sent_at']) == ('u', 60.0, 5.0, pose, 9.0)
+    assert body['frames'][0]['camera'] == 'front'

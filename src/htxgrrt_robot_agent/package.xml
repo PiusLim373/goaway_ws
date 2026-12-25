@@ -3,7 +3,7 @@
 <package format="3">
   <name>htxgrrt_robot_agent</name>
   <version>0.0.0</version>
-  <description>The robot side of the htxgrrt C2 link (HTTP handshake, MQTT status)</description>
+  <description>The robot side of the htxgrrt C2 link, and the mission executor</description>
   <maintainer email="piuslim373@gmail.com">piuslim373</maintainer>
   <license>TODO: License declaration</license>
 

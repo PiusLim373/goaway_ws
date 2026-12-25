@@ -15,7 +15,7 @@ setup(
     zip_safe=True,
     maintainer='piuslim373',
     maintainer_email='piuslim373@gmail.com',
-    description='The robot side of the htxgrrt C2 link (HTTP handshake, MQTT status)',
+    description='The robot side of the htxgrrt C2 link, and the mission executor',
     license='TODO: License declaration',
     extras_require={
         'test': [
@@ -25,6 +25,7 @@ setup(
     entry_points={
         'console_scripts': [
             'robot_agent = htxgrrt_robot_agent.robot_agent:main',
+            'mission_executor = htxgrrt_robot_agent.mission_executor:main',
         ],
     },
 )

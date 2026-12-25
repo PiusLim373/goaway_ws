@@ -20,9 +20,11 @@ def handshake_url(ip, port):
     return f'http://{ip}:{port}/api/fleet/handshake'
 
 
-def handshake_body(robot_id, robot_info, graph_maps_hash, ui_port, rosbridge_port, cameras=()):
+def handshake_body(robot_id, robot_info, graph_maps_hash, ui_port, rosbridge_port, cameras=(),
+                   skills=()):
     return {'robot_id': robot_id, 'robot_info': robot_info, 'graph_maps_hash': graph_maps_hash,
-            'ui_port': ui_port, 'rosbridge_port': rosbridge_port, 'cameras': sorted(cameras)}
+            'ui_port': ui_port, 'rosbridge_port': rosbridge_port, 'cameras': sorted(cameras),
+            'skills': sorted(skills)}
 
 
 def parse_cameras(text):
@@ -70,7 +72,11 @@ def parse_handshake_reply(data):
 
 
 class C2Refused(Exception):
-    """C2 answered 4xx (e.g. robot not registered); str() is C2's reason."""
+    """C2 answered 4xx (e.g. robot not registered); str() is C2's reason, code the status."""
+
+    def __init__(self, reason, code=400):
+        super().__init__(reason)
+        self.code = code
 
 
 def post_json(url, body, timeout):
@@ -93,7 +99,7 @@ def post_json(url, body, timeout):
         except (ValueError, AttributeError):
             detail = None
         reason = detail if isinstance(detail, str) and detail else f'HTTP {exc.code}'
-        raise C2Refused(reason) from exc
+        raise C2Refused(reason, exc.code) from exc
 
 
 def status_topic(robot_id):
@@ -110,6 +116,10 @@ def command_topic(robot_id):
 
 def reply_topic(robot_id):
     return f'{TOPIC_PREFIX}/{robot_id}/reply'
+
+
+def mission_topic(robot_id):
+    return f'{TOPIC_PREFIX}/{robot_id}/mission'
 
 
 def status_to_json(msg):

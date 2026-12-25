@@ -19,6 +19,10 @@ src/
 │   ├── localization_manager/    # Gatekeeper for nav2 map loading and AMCL relocalization
 │   ├── navplan_processor/       # Validates operator navigation plans
 │   └── navigation2/             # nav2 (submodule, htxgrrt branch)
+├── htxgrrt_robot_agent/         # The link to C2, and the mission executor (mission_core/ is a copy from htxgrrt_c2)
+├── robot_payload/               # What the robot carries: one package per payload
+│   └── va_manager/              # Asks the video analytics container over HTTP while a mission has it on
+├── goaway_mock/                 # Stand-ins for simulation and testing (goaway_sim, va_mock)
 ├── htxgrrt_msgs/                # Shared HTX GRRT messages and services (submodule)
 └── utils/
     ├── livox_ros_driver2/       # Livox LiDAR driver (submodule)
@@ -26,6 +30,7 @@ src/
     └── unitree_go/              # Unitree Go2 ROS2 messages
 app/
 ├── goaway_ws/                   # Runtime deploy config for the core ROS2 container: compose, entrypoint, custom.env, supervisor conf, reboot manager
+├── va_mock/                     # Stand-in for the video analytics container (compose)
 ├── goaway_ui/                   # React + Vite web UI + Express backend (docker container)
 └── goaway_lichtblick/           # Lichtblick mcap/rosbag viewer container config (Caddyfile, layouts)
 devops/
@@ -137,6 +142,19 @@ scp $GOAWAY_WS_PATH/app/goaway_ws/reboot_manager.py htxgrrt@192.168.123.161:/hom
 ssh htxgrrt@192.168.123.161 'sudo supervisorctl restart quadruped:goaway_reboot_manager'
 ```
 
+**Missions (from 2026-12-25)** — the mission executor keeps C2's missions and their photos in a new folder. Create it before starting the new container, or docker creates it as root and every mission is refused; then copy the compose file and `bootup.env` (keep the robot's own `ROBOT_ID` and `C2_*` lines):
+
+```bash
+ssh htxgrrt@192.168.123.161 mkdir -p /home/htxgrrt/.htxgrrt/missions
+```
+
+**Stand-in video analytics** — until the real container exists, a page with Intrusion and Fire buttons on port 8090. It runs on its own, next to `goaway_run`; `VA_URL` in `bootup.env` says where the robot looks for it:
+
+```bash
+# inside robot PC
+docker compose -f ~/.htxgrrt/app/va_mock/va_mock-compose.yaml up -d
+```
+
 **New image version** — pull it on the robot, then copy over the compose files that reference the new tag:
 
 ```bash
@@ -169,7 +187,7 @@ scp -r $GOAWAY_WS_PATH/app htxgrrt@192.168.123.161:/home/htxgrrt/.htxgrrt/
 Create the data folders the containers mount:
 
 ```bash
-ssh htxgrrt@192.168.123.161 mkdir -p /home/htxgrrt/.htxgrrt/{logs,etc,bags,maps}
+ssh htxgrrt@192.168.123.161 mkdir -p /home/htxgrrt/.htxgrrt/{logs,etc,bags,maps,missions}
 ```
 
 Install Flask, which `reboot_manager.py` needs. It runs on the host under supervisor with the system `python3` (not in a venv and not in a container), and Ubuntu marks that interpreter externally-managed, so use the distro package rather than `pip`:

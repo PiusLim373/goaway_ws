@@ -18,12 +18,17 @@ def test_body():
     info = {'type': 'quadruped', 'make': 'unitree_robotics', 'model': 'go2'}
     assert handshake_body('go2_01', info, 'abc', 3001, 9090) == {
         'robot_id': 'go2_01', 'robot_info': info, 'graph_maps_hash': 'abc',
-        'ui_port': 3001, 'rosbridge_port': 9090, 'cameras': []}
+        'ui_port': 3001, 'rosbridge_port': 9090, 'cameras': [], 'skills': []}
 
 
 def test_handshake_body_lists_cameras():
     body = handshake_body('go2_01', {}, '', 3001, 9090, cameras=('wrist', 'front'))
     assert body['cameras'] == ['front', 'wrist']
+
+
+def test_handshake_body_lists_skills():
+    body = handshake_body('go2_01', {}, '', 3001, 9090, skills=('va', 'mission'))
+    assert body['skills'] == ['mission', 'va']
 
 
 def test_parse_reply():
@@ -103,8 +108,9 @@ def serve_once(code, body):
 def test_post_json_raises_c2_refused_with_detail():
     from htxgrrt_robot_agent.c2_link import C2Refused, post_json
     url = serve_once(403, {'detail': 'not registered in C2'})
-    with pytest.raises(C2Refused, match='^not registered in C2$'):
+    with pytest.raises(C2Refused, match='^not registered in C2$') as exc:
         post_json(url, {}, timeout=2.0)
+    assert exc.value.code == 403
 
 
 def test_post_json_server_error_stays_oserror():

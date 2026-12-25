@@ -4,7 +4,8 @@ C2 commands over MQTT, without ROS plumbing: parsing, ROS request fields and rep
     htxgrrt/v1/<robot_id>/cmd/<kind>   {"request_id", ...args}   (C2 -> robot)
     htxgrrt/v1/<robot_id>/reply        {"request_id", "success", "message", ...}
 
-See htxgrrt_c2/c2_revamp.md section 4.2.
+See htxgrrt_c2/c2_revamp.md section 4.2. cmd/mission and cmd/mission_ack are for the mission
+executor; a navplan with "mission" is one of its routes.
 """
 
 import base64
@@ -14,9 +15,13 @@ import json
 import math
 import re
 
-from htxgrrt_robot_agent.c2_link import TOPIC_PREFIX
+from htxgrrt_robot_agent.c2_link import C2Refused, TOPIC_PREFIX
 
-KINDS = ('relocalize', 'navplan', 'pause', 'cancel', 'photos', 'station_release')
+KINDS = ('relocalize', 'navplan', 'pause', 'cancel', 'photos', 'station_release', 'mission',
+         'mission_ack')
+MISSION_OPS = ('start', 'have', 'pause', 'resume', 'cancel', 'leg_over')
+SKILLS = ('sound', 'va')
+RETRY_CODES = (403, 408, 429)   # 403: C2 has not accepted the robot's new address yet
 REQUEST_ID_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 PHOTO_PATH_PREFIX = '/api/fleet/photos/'
 MAP_FRAME = 'map'
@@ -35,6 +40,10 @@ def _number(args, key):
         raise ValueError(f'{key} must be a finite number')
 
 
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def _check_args(kind, args):
     if kind == 'relocalize':
         if not isinstance(args.get('map_id'), str) or not args['map_id']:
@@ -50,9 +59,21 @@ def _check_args(kind, args):
             raise ValueError('waypoints must be a non-empty list of objects')
         if not isinstance(args.get('end_action', ''), str):
             raise ValueError('end_action must be a string')
+        leg = args.get('mission')
+        if leg is not None and not (
+                isinstance(leg, dict) and isinstance(leg.get('mission_id'), str)
+                and _is_int(leg.get('visit')) and isinstance(leg.get('last'), bool)):
+            raise ValueError('mission must be {mission_id, visit, last}')
     elif kind == 'pause':
         if not isinstance(args.get('paused'), bool):
             raise ValueError('paused must be true or false')
+    elif kind in ('mission', 'mission_ack'):
+        if not isinstance(args.get('mission_id'), str) or not args['mission_id']:
+            raise ValueError('mission_id must be a non-empty string')
+        if kind == 'mission_ack' and not _is_int(args.get('seq')):
+            raise ValueError('seq must be an integer')
+        if kind == 'mission' and args.get('op') not in MISSION_OPS:
+            raise ValueError(f'op must be one of {MISSION_OPS}')
     elif kind == 'photos':
         path = args.get('upload_path')
         if not isinstance(path, str) or not path.startswith(PHOTO_PATH_PREFIX):
@@ -139,3 +160,23 @@ def photo_body(frames):
     """Build the JSON upload body for (camera key, format, bytes) frames."""
     return {'frames': [{'camera': key, 'format': fmt, 'data': base64.b64encode(data).decode()}
                        for key, fmt, data in frames]}
+
+
+def parse_skills(text):
+    """ROBOT_SKILLS 'va,sound' as a sorted tuple; ValueError names an unknown one."""
+    skills = {s.strip() for s in (text or '').split(',')} - {''}
+    for s in sorted(skills):
+        if s not in SKILLS:
+            raise ValueError(f'unknown skill {s!r}: want {" or ".join(SKILLS)}')
+    return tuple(sorted(skills))
+
+
+def upload_result(post, url, frames, at, pose, now, timeout):
+    """Send one photo set of a mission: 'saved', 'refused' (never again) or 'retry'."""
+    try:
+        post(url, {**photo_body(frames), 'at': at, 'pose': pose, 'sent_at': now}, timeout)
+    except C2Refused as exc:
+        return 'retry' if exc.code in RETRY_CODES else 'refused'
+    except (OSError, ValueError):
+        return 'retry'
+    return 'saved'

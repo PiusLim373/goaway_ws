@@ -32,6 +32,16 @@ def generate_launch_description():
         'c2_bypass', default_value='1')
     # Cameras C2 may take POI photos from: key=topic[,key=topic] (none on the Go2)
     c2_cameras_arg = DeclareLaunchArgument('c2_cameras', default_value='')
+    # Missions: which skills need more than the robot itself (va, sound), where they are kept, and
+    # the video analytics container
+    robot_skills_arg = DeclareLaunchArgument(
+        'robot_skills', default_value=EnvironmentVariable('ROBOT_SKILLS', default_value='va'))
+    missions_dir_arg = DeclareLaunchArgument(
+        'missions_dir',
+        default_value=EnvironmentVariable('MISSIONS_DIR', default_value='~/.htxgrrt/missions'))
+    va_url_arg = DeclareLaunchArgument(
+        'va_url',
+        default_value=EnvironmentVariable('VA_URL', default_value='http://127.0.0.1:8090'))
     # A stand-in CompressedImage camera on /mock_cam/compressed, to test C2 photos
     fake_camera_arg = DeclareLaunchArgument('fake_camera', default_value='false')
     # The simulator has no Unitree services: htx | unitree | none (goaway_sim mock_switcher)
@@ -150,7 +160,29 @@ def generate_launch_description():
         name='robot_agent',
         additional_env={'C2_BYPASS': LaunchConfiguration('c2_bypass'),
                         'ROBOT_ID': LaunchConfiguration('robot_id'),
-                        'C2_CAMERAS': LaunchConfiguration('c2_cameras')},
+                        'C2_CAMERAS': LaunchConfiguration('c2_cameras'),
+                        'ROBOT_SKILLS': LaunchConfiguration('robot_skills')},
+        respawn=True,
+        respawn_delay=2.0,
+        output='screen')
+
+    # mission_executor: runs C2's missions, connected or not; robot_agent is its link to C2
+    mission_executor = Node(
+        package='htxgrrt_robot_agent',
+        executable='mission_executor',
+        name='mission_executor',
+        additional_env={'ROBOT_SKILLS': LaunchConfiguration('robot_skills'),
+                        'MISSIONS_DIR': LaunchConfiguration('missions_dir')},
+        respawn=True,
+        respawn_delay=2.0,
+        output='screen')
+
+    # va_manager: asks the video analytics container over HTTP while a mission has it on
+    va_manager = Node(
+        package='va_manager',
+        executable='va_manager_node',
+        name='va_manager',
+        additional_env={'VA_URL': LaunchConfiguration('va_url')},
         respawn=True,
         respawn_delay=2.0,
         output='screen')
@@ -187,9 +219,11 @@ def generate_launch_description():
     # Arguments first: a Node reads its LaunchConfigurations when it runs, in list order
     return LaunchDescription([
         height_map_arg, rosbridge_arg, odom_source_arg, nav2_arg, mapping_arg, maps_dir_arg,
-        robot_id_arg, c2_bypass_arg, c2_cameras_arg, fake_camera_arg, mock_switcher_arg,
+        robot_id_arg, c2_bypass_arg, c2_cameras_arg,
+        robot_skills_arg, missions_dir_arg, va_url_arg, fake_camera_arg, mock_switcher_arg,
         auto_stand_arg,
         rosbridge, robot_state_publisher, quadruped_controller, locomotion, odometry, height_map,
         lidar_self_filter, cloud_accumulator, nav2,
         localization_manager, goaway_yasmin, navplan_processor, map_manager, robot_agent,
+        mission_executor, va_manager,
         mapping, mock_switcher, auto_stand, fake_camera])

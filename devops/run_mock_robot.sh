@@ -6,6 +6,7 @@
 #
 # usage: devops/run_mock_robot.sh [extra sim2sim.launch.py args, e.g. c2_bypass:=0]
 #   C2 POI photos: fake_camera:=true c2_cameras:=front=/mock_cam/compressed (test image camera)
+#   VA=1         also the stand-in video analytics, buttons on :8090 (app/va_mock)
 #   MJLAB_PATH   unitree_rl_mjlab checkout (default: next to goaway_ws)
 #   SIM_CONFIG   simulator config (default: $MJLAB_PATH/simulate/config_goaway.yaml)
 #   UI=0         skip goaway_ui
@@ -16,10 +17,12 @@ MJLAB=${MJLAB_PATH:-$(cd "$WS/.." && pwd)/unitree_rl_mjlab}
 SIM_BIN=$MJLAB/simulate/build/unitree_mujoco
 SIM_CONFIG=${SIM_CONFIG:-$MJLAB/simulate/config_goaway.yaml}
 UI=${UI:-1}
+VA=${VA:-0}
 C_WS=/home/htxgrrt/.htxgrrt/app/goaway_ws
 LOG=$WS/log/goaway_mock
 C_LOG=$C_WS/log/goaway_mock
 UI_COMPOSE=$WS/app/goaway_ui/goaway_ui_local_test-compose.yaml
+VA_COMPOSE=$WS/app/va_mock/va_mock-compose.yaml
 mkdir -p "$LOG"
 
 die() { echo "run_mock_robot: $*" >&2; exit 1; }
@@ -42,6 +45,7 @@ cleanup() {
     [ -n "${SIM_PID:-}" ] && kill -INT "$SIM_PID" 2>/dev/null && sleep 1 && kill -KILL "$SIM_PID" 2>/dev/null
     [ -n "${XVFB_PID:-}" ] && kill "$XVFB_PID" 2>/dev/null
     [ "$UI" = 1 ] && GOAWAY_WS_PATH=$WS docker compose -f "$UI_COMPOSE" down > /dev/null 2>&1
+    [ "$VA" = 1 ] && GOAWAY_WS_PATH=$WS GOAWAY_IFACE=lo docker compose -f "$VA_COMPOSE" down > /dev/null 2>&1
     [ -n "${TAIL_PID:-}" ] && kill "$TAIL_PID" 2>/dev/null
     echo "run_mock_robot: logs in $LOG"
 }
@@ -74,6 +78,11 @@ docker exec -d goaway_build bash -c "
 if [ "$UI" = 1 ]; then
     GOAWAY_WS_PATH=$WS docker compose -f "$UI_COMPOSE" up -d > "$LOG/ui.log" 2>&1 \
         || echo "run_mock_robot: goaway_ui did not start, see $LOG/ui.log"
+fi
+
+if [ "$VA" = 1 ]; then
+    GOAWAY_WS_PATH=$WS GOAWAY_IFACE=lo docker compose -f "$VA_COMPOSE" up -d > "$LOG/va.log" 2>&1 \
+        || echo "run_mock_robot: va_mock did not start, see $LOG/va.log"
 fi
 
 echo "run_mock_robot: waiting for the robot to stand (emulated build: a minute or two)"

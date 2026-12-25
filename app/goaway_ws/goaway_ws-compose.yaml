@@ -25,6 +25,7 @@ services:
       - /home/htxgrrt/.htxgrrt/etc:/home/htxgrrt/.htxgrrt/etc                 # etc binding
       - /home/htxgrrt/.htxgrrt/bags:/home/htxgrrt/.htxgrrt/bags               # rosbags binding
       - /home/htxgrrt/.htxgrrt/maps:/home/htxgrrt/.htxgrrt/maps               # maps binding
+      - /home/htxgrrt/.htxgrrt/missions:/home/htxgrrt/.htxgrrt/missions       # missions and their photos, until C2 has them
       - /tmp/.X11-unix:/tmp/.X11-unix:rw
       # Optional: ~/goaway_ws/install folder binding for custom binary
       - /home/htxgrrt/.htxgrrt/app/goaway_ws/install:/home/htxgrrt/.htxgrrt/app/goaway_ws/install

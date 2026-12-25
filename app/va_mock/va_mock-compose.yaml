@@ -1,0 +1,23 @@
+# Stand-in for the video analytics container: http://<this machine>:8090 has Intrusion and Fire
+# buttons. Only for trying things out; the real one replaces it (VA_URL in goaway_ws/bootup.env).
+#
+# On the robot:  docker compose -f app/va_mock/va_mock-compose.yaml up -d
+# On a PC:       GOAWAY_WS_PATH=<checkout> GOAWAY_IFACE=lo docker compose -f ... up -d
+#   VA_CAMERA_TOPIC  CompressedImage topic for the pictures (default: the fake camera's)
+services:
+  va_mock:
+    image: ghcr.io/piuslim373/goaway_image:0.1.2
+    container_name: va_mock
+    network_mode: "host"
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - >-
+        source /home/htxgrrt/.htxgrrt/app/goaway_ws/custom.env > /dev/null &&
+        exec ros2 run va_mock va_mock_node --ros-args
+        -p camera_topic:=${VA_CAMERA_TOPIC:-/mock_cam/compressed}
+    environment:
+      - GOAWAY_IFACE=${GOAWAY_IFACE:-eth0}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${GOAWAY_WS_PATH:-/home/htxgrrt/.htxgrrt/app/goaway_ws}/install:/home/htxgrrt/.htxgrrt/app/goaway_ws/install:ro
+      - ${GOAWAY_WS_PATH:-/home/htxgrrt/.htxgrrt/app/goaway_ws}/app/goaway_ws/custom.env:/home/htxgrrt/.htxgrrt/app/goaway_ws/custom.env:ro
