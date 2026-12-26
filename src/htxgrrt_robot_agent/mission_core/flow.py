@@ -23,6 +23,21 @@ def find(blocks, block_id):
     return next((b for b in walk(blocks) if b['id'] == block_id), None)
 
 
+def path_to(blocks, block_id):
+    """The blocks around one, outermost first, itself last; [] when it is not there."""
+    for b in blocks:
+        inside = [] if b['id'] == block_id else path_to(b.get('blocks') or [], block_id)
+        if inside or b['id'] == block_id:
+            return [b, *inside]
+    return []
+
+
+def laps_of(blocks, block_id, laps):
+    """The lap of every repeat around a block, outermost first; a repeat counts its own."""
+    return [laps[b['id']] for b in path_to(blocks, block_id)
+            if b['type'] == 'repeat' and b['id'] in laps]
+
+
 def step_name(block):
     """Name what a block does: 'Go to POI3', or the skill's name."""
     if block is None:

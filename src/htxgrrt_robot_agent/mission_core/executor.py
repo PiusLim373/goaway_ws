@@ -32,6 +32,7 @@ VA_RETRY_SEC = 5.0
 UNPAUSE_WAIT_SEC = 3.0
 EVENTS_KEPT = 500
 SEEN_KEPT = 100
+WHY_LEN = 200
 SEQ_JUMP = 1000      # past anything C2 may have heard that this disk has lost
 ANOMALY = {'intrusion': 'Intrusion', 'fire': 'Fire'}
 MISSING = {'va': 'video analytics', 'sound': 'sound'}
@@ -39,6 +40,7 @@ RESTARTED = "The robot's software restarted"
 PAUSED = 'The robot is paused: unpause it to carry on'
 NO_LINK = 'No connection to C2: waiting for a route'
 SOUND_OFF = {'on': False}
+HERE = object()       # an event of the current skill
 REPORT_KEYS = ('mission_id', 'seq', 'state', 'at', 'laps', 'steps', 'done', 'want', 'need',
                'message', 'waiting', 'until', 'va', 'sound', 'alarm', 'held', 'shots',
                'anomalies')
@@ -50,10 +52,16 @@ def _done(ok, message):
     return f
 
 
+def _because(text, args):
+    """Add the reason an operator gave, if any."""
+    why = str(args.get('why') or '').strip()[:WHY_LEN]
+    return f'{text}: {why}' if why else text
+
+
 def _new_mission(mid, label, blocks):
     return {'mission_id': mid, 'label': label, 'blocks': blocks, 'state': 'running', 'at': None,
-            'laps': {}, 'steps': {}, 'done': 0, 'tried': 0, 'visit': 0, 'want': None,
-            'leg': None, 'over': None, 'need': None, 'message': '', 'waiting': '',
+            'laps': {}, 'lapped': {}, 'steps': {}, 'done': 0, 'tried': 0, 'visit': 0,
+            'want': None, 'leg': None, 'over': None, 'need': None, 'message': '', 'waiting': '',
             'until': None, 'va': None, 'sound': None, 'alarm': False, 'held': False,
             'quiet': False, 'events': [], 'n': 0, 'shots': [], 'shot_n': 0, 'anomalies': [],
             'uploads': [], 'seen': [], 'seq': 0, 'acked': 0, 'clock': '', 'offset': 0.0}
@@ -246,10 +254,10 @@ class MissionExecutor:
             return _done(False, 'the robot is still stopping')
         self._resuming = True
         out = Future()
-        self._side.append(self._do_resume(m, bool(args.get('skip')), out))
+        self._side.append(self._do_resume(m, args, out))
         return out
 
-    def _do_resume(self, m, skip, out):
+    def _do_resume(self, m, args, out):
         try:
             if m['held']:
                 ok, message, *_ = yield from _wait(self._robot.pause(False))
@@ -264,7 +272,9 @@ class MissionExecutor:
         if m['state'] != 'paused':
             out.set_result((False, 'the mission has ended'))
             return
-        asked = bool(m['need']) and m['need']['kind'] == 'ask'
+        need, skip = m['need'], bool(args.get('skip'))
+        asked = bool(need) and need['kind'] == 'ask'
+        also = [need['va']] if need and need.get('va') else []
         self._epoch += 1
         m['held'] = False
         if m['alarm'] or (m['quiet'] and m['sound']):
@@ -273,11 +283,13 @@ class MissionExecutor:
         m['quiet'] = False
         block = flow.find(m['blocks'], m['at'])
         if asked or skip:
-            self._event('Continued by the operator' if asked else
-                        f'{flow.step_name(block)} skipped by the operator')
+            self._event(_because('Continued by the operator' if asked else
+                                 f'{flow.step_name(block)} skipped by the operator', args),
+                        also=also)
             self._goto_step(self._advance('done' if asked else 'skipped'))
         else:
-            self._event(f'Resumed: {flow.step_name(block)}')
+            self._event(_because('Retried by the operator', args) if need else
+                        f'Resumed: {flow.step_name(block)}', also=also)
             self._goto_step(block)
         out.set_result((True, 'resumed'))
 
@@ -286,7 +298,7 @@ class MissionExecutor:
         if m is None:
             return _done(True, 'not on that mission')
         if m['held']:
-            self._event('The robot stays paused')
+            self._event('The robot stays paused', block=None)
         self._finish('cancelled', str(args.get('why') or 'Cancelled'))
         return _done(True, 'cancelled')
 
@@ -402,6 +414,11 @@ class MissionExecutor:
         m.update(at=block['id'], tried=0, want=None, over=None)
         m['steps'][block['id']] = 'running'
         self._changed()
+        for b in flow.path_to(m['blocks'], block['id']):
+            laps = flow.laps_of(m['blocks'], b['id'], m['laps'])
+            if b['type'] == 'repeat' and m['lapped'].get(b['id']) != laps:
+                m['lapped'][b['id']] = laps
+                self._event(f'Lap {laps[-1]} of {b["p"]["times"]}', block=b['id'])
 
     def _advance(self, how):
         """Close the current skill ('done' or 'skipped') and find the next."""
@@ -462,6 +479,7 @@ class MissionExecutor:
             self._event(f'Waiting {p["sec"]} s')
             while self._clock.mono() < end:
                 yield
+            self._event(f'Waited {p["sec"]} s')
             return 'done', ''
         if t == 'ask':
             self._need('ask', p['text'])
@@ -515,14 +533,16 @@ class MissionExecutor:
         m['shots'].append({**stamp, 'key': key, 'block_id': block['id'], 'count': count,
                            'pose': pose})
         self._to_upload(m, key, stamp, pose)
-        self._event(f'{count} photo{"" if count == 1 else "s"} taken', pose=pose, m=m)
+        self._event(f'{count} photo{"" if count == 1 else "s"} taken', pose=pose, m=m,
+                    block=block['id'])
         return 'done', ''
 
     def _do_switch(self, m, block, stale):
         """Turn video analytics or a sound on or off."""
         kind, p = block['type'], block['p']
         if kind not in self._skills:
-            self._event(f'This robot has no {MISSING[kind]} yet: skipped', 'warning', m=m)
+            self._event(f'This robot has no {MISSING[kind]} yet: skipped', 'warning', m=m,
+                        block=block['id'])
             return 'skipped', ''
         if kind == 'va':
             self._va_at = self._clock.mono()      # its status may lag: keep _guard_va out of this
@@ -542,7 +562,7 @@ class MissionExecutor:
                 m['sound'] = args if p['on'] else None
         if not ok:
             return 'failed', message
-        self._event(flow.step_name(block), m=m)
+        self._event(flow.step_name(block), m=m, block=block['id'])
         return 'done', ''
 
     def _play(self, args):
@@ -577,11 +597,12 @@ class MissionExecutor:
             m['steps'].pop(b['id'], None)
         text = f'{ANOMALY.get(kind, kind)} detected'
         if m['state'] == 'paused' or block['p']['next'] == 'report':
-            self._event(text, 'warning', notice=True, pose=pose)
+            self._event(text, 'warning', notice=True, pose=pose, block=block['id'],
+                        also=[m['at']] if m['need'] else [])
             if m['state'] == 'running':
                 self._side.append(self._lane(m, block, lambda: m['state'] not in LIVE))
             return
-        self._need('anomaly', text, pose)
+        self._need('anomaly', text, pose, va=block['id'])
         epoch = self._epoch
         self._side.append(self._lane(m, block, lambda: self._epoch != epoch))
 
@@ -607,22 +628,23 @@ class MissionExecutor:
             m['steps'][b['id']] = 'running'
             self._changed(m)
             if b['type'] == 'notify':
-                self._event(b['p']['text'], 'warning', notice=True, m=m)
+                self._event(b['p']['text'], 'warning', notice=True, m=m, block=b['id'])
                 how, message = 'done', ''
             elif b['type'] == 'photos':
                 how, message = yield from self._do_photos(m, b)
             else:
                 how, message = yield from self._do_switch(m, b, stale)
             if how == 'failed':
-                self._event(f'{flow.step_name(b)} failed: {message}', 'warning', m=m)
+                self._event(f'{flow.step_name(b)} failed: {message}', 'warning', m=m,
+                            block=b['id'])
             m['steps'][b['id']] = how
             self._changed(m)
             yield
 
     # -- stopping and ending -------------------------------------------------------
 
-    def _need(self, kind, text, pose=None):
-        """Pause until an operator steps in; the robot stops where it is."""
+    def _need(self, kind, text, pose=None, va=None):
+        """Pause until an operator steps in; the robot stops where it is. va: what flagged it."""
         m = self._m
         self._epoch += 1
         self._main = None
@@ -630,9 +652,9 @@ class MissionExecutor:
             m['steps'][m['at']] = 'waiting'
         m.update(state='paused', want=None, waiting='', until=None, message=text,
                  need={**self._stamp(), 'kind': kind, 'text': text, 'block_id': m['at'],
-                       'pose': pose})
+                       'va': va, 'pose': pose})
         self._event(f'Request intervention: {text}', 'warning' if kind == 'ask' else 'error',
-                    pose=pose)
+                    pose=pose, block=va or HERE, also=[m['at']] if va else [])
 
     def _finish(self, state, message):
         m = self._m
@@ -640,8 +662,13 @@ class MissionExecutor:
         self._main = None
         if state != 'completed' and m['steps'].get(m['at']) in ('running', 'waiting'):
             m['steps'][m['at']] = 'failed' if state == 'failed' else 'skipped'
+        need = m['need']
         m.update(state=state, want=None, need=None, waiting='', until=None, message=message)
-        self._event(message, 'error' if state == 'failed' else 'info')
+        if state == 'failed':
+            self._event(message, 'error')
+        else:
+            self._event(message, block=None, also=[b for b in (m['at'], need.get('va')) if b]
+                        if need else [])
         if m['alarm'] or (state != 'completed' and (m['va'] or m['sound'])):
             self._off.append(self._all_off(m))
 
@@ -652,7 +679,7 @@ class MissionExecutor:
         if m['sound'] or m['alarm']:
             yield from _wait(self._play(SOUND_OFF))
         m.update(va=None, sound=None, alarm=False)
-        self._event('Video analytics and sound turned off', m=m)
+        self._event('Video analytics and sound turned off', m=m, block=None)
 
     # -- records, reports and files -------------------------------------------------------
 
@@ -661,13 +688,18 @@ class MissionExecutor:
         m['seq'] += 1
         self._dirty.add(m['mission_id'])
 
-    def _event(self, text, severity='info', notice=False, pose=None, m=None):
+    def _event(self, text, severity='info', notice=False, pose=None, m=None, block=HERE,
+               also=()):
+        """block: its skill, None for the mission itself. also: others it is about."""
         m = m or self._m
+        block = m['at'] if block is HERE else block
         self._changed(m)
         m['n'] += 1
         m['events'] = [*m['events'], {
             **self._stamp(), 'n': m['n'], 'severity': severity, 'text': text,
-            'block_id': m['at'], 'notice': notice, 'pose': pose, 'seq': m['seq'],
+            'block_id': block, 'also': list(also),
+            'laps': flow.laps_of(m['blocks'], block, m['laps']) if block else [],
+            'notice': notice, 'pose': pose, 'seq': m['seq'],
         }][-EVENTS_KEPT:]
 
     def _flush(self):
@@ -724,7 +756,7 @@ class MissionExecutor:
             m['uploads'] = [u for u in m['uploads'] if u['key'] != key]
             self._dirty.add(mid)
             if how == 'refused':
-                self._event('C2 did not take these photos', 'warning', m=m)
+                self._event('C2 did not take these photos', 'warning', m=m, block=None)
         if now < self._upload_at or not self._link.online():
             return
         for mid, m in self._all.items():
