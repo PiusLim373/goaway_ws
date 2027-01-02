@@ -1,8 +1,9 @@
 import math
 
-from goaway_yasmin.goaway_yasmin_node import already_there, end_outcome, yaw_of
+from goaway_yasmin.goaway_yasmin_node import (already_there, docking_refusal, end_outcome,
+                                              yaw_of)
 from geometry_msgs.msg import Pose
-from htxgrrt_msgs.msg import Route, RouteSegment, Waypoint
+from htxgrrt_msgs.msg import DockingStatus, Route, RouteSegment, Waypoint
 
 
 def pose(x, y, yaw):
@@ -43,3 +44,12 @@ def test_already_there():
     back = pose(0, 0, math.pi - 0.05)
     assert already_there((0, 0, -math.pi + 0.05), back, 0.25, 0.25)
     assert not already_there(None, goal, 0.25, 0.25)
+
+
+def test_nothing_is_driven_while_docking():
+    def refusal(status):
+        return docking_refusal(DockingStatus(docking_id=7, status=status))
+    assert 'docking 7' in refusal(DockingStatus.EXECUTING)
+    for status in (DockingStatus.IDLE, DockingStatus.COMPLETED, DockingStatus.FAILED):
+        assert refusal(status) is None
+    assert docking_refusal(None) is None

@@ -1,6 +1,8 @@
-from htxgrrt_msgs.msg import NavigationPlan, RobotMainStatus, RouteSegment, Waypoint
+from htxgrrt_msgs.msg import (DockingStatus, NavigationPlan, RobotMainStatus, RouteSegment,
+                              Waypoint)
 from navplan_processor.navplan_processor_node import (build_route, check_end_action,
-                                                      check_waypoints, state_refusal)
+                                                      check_waypoints, docking_refusal,
+                                                      state_refusal)
 
 A = '11111111-1111-4111-8111-111111111111'
 B = '22222222-2222-4222-8222-222222222222'
@@ -69,3 +71,12 @@ def test_state_refusal():
     assert 'station' in state_refusal(RobotMainStatus.STATION)
     assert 'release' in state_refusal(RobotMainStatus.STATION)
     assert 'cancel' in state_refusal(RobotMainStatus.NAVIGATING)
+
+
+def test_no_plan_while_docking():
+    def refusal(status):
+        return docking_refusal(DockingStatus(docking_id=7, status=status))
+    assert 'docking 7' in refusal(DockingStatus.EXECUTING)
+    for status in (DockingStatus.IDLE, DockingStatus.COMPLETED, DockingStatus.FAILED):
+        assert refusal(status) is None
+    assert docking_refusal(None) is None

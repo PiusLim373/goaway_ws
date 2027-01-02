@@ -223,6 +223,14 @@ QuadrupedController::QuadrupedController(const rclcpp::NodeOptions & options)
       progress_index_ = msg->waypoint_index;
       progress_count_ = msg->waypoint_count;
     });
+  // goaway_docking's current or last docking, latched
+  docking_sub_ = create_subscription<htxgrrt_msgs::msg::DockingStatus>(
+    "/docking_status", latched,
+    [this](const htxgrrt_msgs::msg::DockingStatus::SharedPtr msg) {
+      std::lock_guard<std::mutex> lock(mutex_);
+      docking_id_ = msg->docking_id;
+      docking_status_ = msg->status;
+    });
 
   // Read by goaway_locomotion_node in its Velocity state.
   consolidated_pub_ = create_publisher<geometry_msgs::msg::Twist>(
@@ -631,6 +639,8 @@ void QuadrupedController::mainStatusTimerCallback()
       progress_navplan_id_ == current_navplan_id_;
     status.navplan_waypoint_index = progress_ours ? progress_index_ : -1;
     status.navplan_waypoint_count = progress_ours ? progress_count_ : 0;
+    status.current_docking_id = docking_id_;
+    status.current_docking_status = docking_status_;
     status.c2_status = c2_status_;
     status.graph_maps_hash = graph_maps_hash_;
     status.locomotion_policy = policy_;

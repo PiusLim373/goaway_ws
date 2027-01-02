@@ -18,6 +18,7 @@ src/
 │   ├── goaway_yasmin/           # Navigation state machine (YASMIN)
 │   ├── localization_manager/    # Gatekeeper for nav2 map loading and AMCL relocalization
 │   ├── navplan_processor/       # Validates operator navigation plans
+│   ├── goaway_docking/          # Short, exact moves (fixed docking)
 │   └── navigation2/             # nav2 (submodule, htxgrrt branch)
 ├── goaway_camera/               # The Go2's front camera as CompressedImage, and live pictures for the C2
 ├── htxgrrt_robot_agent/         # The link to C2, and the mission executor (mission_core/ is a copy from htxgrrt_c2)
@@ -253,3 +254,22 @@ sudo supervisorctl stop quadruped:goaway_ws   # stop the main ros2 container
 sudo supervisorctl start quadruped:goaway_ui  # start the webapp
 sudo supervisorctl start quadruped:va_mock    # start the stand-in video analytics (testing only)
 ```
+
+## Docking
+
+`goaway_docking` moves the robot by a short, exact offset from where it stands. The robot must be unpaused and walking, with no route or mission open.
+
+```bash
+# 1 m forward, then 20 degrees to the right
+ros2 service call /docking htxgrrt_msgs/srv/DockingTrigger "{offset_x: 1.0, offset_yaw: -20.0}"
+ros2 service call /cancel_docking std_srvs/srv/Trigger
+```
+
+- `offset_x` is in m, front only. `offset_y` is in m, + left. `offset_yaw` is in degrees, + counterclockwise. The robot moves first, then turns.
+- `speed` is `low`, `mid` (default) or `high`.
+- `safety` is on by default: the robot stops for an obstacle, waits, and gives up if it stays. With it off, nothing is checked.
+- The reply has a docking id. Follow it in `/robot_main_status` (`current_docking_id`, `current_docking_status`), or in `/docking_status` with the reason when it fails.
+- Pausing the robot ends the docking. New routes are refused while one runs.
+- The lidar can't see low objects or things right beside the robot: check the side before a sideways docking.
+
+Limits, speeds and tolerances are in `src/goaway_master/config/goaway_docking.yaml`.

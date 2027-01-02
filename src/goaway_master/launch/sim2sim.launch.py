@@ -145,6 +145,18 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('nav2')),
         output='screen')
 
+    # goaway_docking: short, exact moves (/docking), refused while a route or mission is open
+    goaway_docking = Node(
+        package='goaway_docking',
+        executable='goaway_docking_node',
+        name='goaway_docking',
+        parameters=[os.path.join(
+            get_package_share_directory('goaway_master'), 'config', 'goaway_docking.yaml')],
+        condition=IfCondition(LaunchConfiguration('nav2')),
+        respawn=True,
+        respawn_delay=2.0,
+        output='screen')
+
     # map_manager: maps/c2/ (C2 maps), /graph_maps_hash, /map_manager/sync_c2_maps
     map_manager = Node(
         package='map_manager',
@@ -224,6 +236,6 @@ def generate_launch_description():
         auto_stand_arg,
         rosbridge, robot_state_publisher, quadruped_controller, locomotion, odometry, height_map,
         lidar_self_filter, cloud_accumulator, nav2,
-        localization_manager, goaway_yasmin, navplan_processor, map_manager, robot_agent,
-        mission_executor, va_manager,
+        localization_manager, goaway_yasmin, navplan_processor, goaway_docking, map_manager,
+        robot_agent, mission_executor, va_manager,
         mapping, mock_switcher, auto_stand, fake_camera])

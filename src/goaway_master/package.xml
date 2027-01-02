@@ -45,6 +45,7 @@
   <!-- operation / sim2sim: navigation on saved maps -->
   <exec_depend>localization_manager</exec_depend>
   <exec_depend>navplan_processor</exec_depend>
+  <exec_depend>goaway_docking</exec_depend>
   <exec_depend>goaway_yasmin</exec_depend>
   <exec_depend>map_manager</exec_depend>
   <exec_depend>htxgrrt_robot_agent</exec_depend>

@@ -43,7 +43,8 @@ from rclpy.executors import MultiThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
-from htxgrrt_msgs.msg import NavigationPlan, RobotMainStatus, Route, RouteSegment, Waypoint
+from htxgrrt_msgs.msg import (DockingStatus, NavigationPlan, RobotMainStatus, Route, RouteSegment,
+                              Waypoint)
 from htxgrrt_msgs.srv import NavigationPlanTrigger, RouteTrigger
 from map_manager.map_store import is_map_id, MapStore
 
@@ -71,6 +72,14 @@ def state_refusal(navigation_state):
         return 'robot is at a station; release it (/station_release) first'
     return (f"robot is '{navigation_state}'; cancel the current goal and wait for "
             f"'{RobotMainStatus.CANCELED}' first")
+
+
+def docking_refusal(docking):
+    """Why a plan may not start during this DockingStatus (None: no docking so far), or None."""
+    if docking is None or docking.status != DockingStatus.EXECUTING:
+        return None
+    return (f'docking {docking.docking_id} is running; wait for it or cancel it '
+            '(/cancel_docking) first')
 
 
 def check_end_action(end_action, waypoints):
@@ -189,6 +198,7 @@ class NavplanProcessorNode(Node):
         self._lock = threading.Lock()
         self._status = None
         self._mapping = False   # a slam_toolbox session is running
+        self._docking = None    # DockingStatus of the current or last docking
 
         # /navigation_plan calls out to yasmin from inside its own callback. Mutually
         # exclusive for the inbound service so two plans can never interleave; reentrant for
@@ -209,6 +219,13 @@ class NavplanProcessorNode(Node):
                            reliability=ReliabilityPolicy.RELIABLE),
                 callback_group=self._aux_group)
 
+        # Straight from goaway_docking: robot_main_status's copy is up to 200 ms old
+        self.create_subscription(
+            DockingStatus, '/docking_status', self._docking_cb,
+            QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                       reliability=ReliabilityPolicy.RELIABLE),
+            callback_group=self._aux_group)
+
         self._execute_client = self.create_client(
             RouteTrigger, '/execute_route', callback_group=self._aux_group)
 
@@ -226,6 +243,10 @@ class NavplanProcessorNode(Node):
     def _status_cb(self, msg):
         with self._lock:
             self._status = msg
+
+    def _docking_cb(self, msg):
+        with self._lock:
+            self._docking = msg
 
     def _mapping_status_cb(self, msg):
         try:
@@ -267,8 +288,12 @@ class NavplanProcessorNode(Node):
         with self._lock:
             status = self._status
             mapping = self._mapping
+            docking = self._docking
         if mapping:
             return 'a mapping session is running; save or stop it first'
+        reason = docking_refusal(docking)
+        if reason is not None:
+            return reason
         if status is None:
             return 'no robot_main_status yet; is goaway_quadruped_controller running?'
 

@@ -15,6 +15,7 @@ from std_srvs.srv import SetBool, Trigger
 
 NS = '/test_mission_executor'
 NAMES = {'command_service': 'command', 'ack_topic': 'ack', 'report_topic': 'report',
+         'active_topic': 'active',
          'link_topic': 'link', 'capture_service': 'capture', 'upload_service': 'upload',
          'status_topic': 'status', 'cancel_service': 'cancel', 'pause_service': 'pause',
          'va_set_service': 'va_set', 'va_anomaly_topic': 'va_anomaly',
@@ -27,7 +28,7 @@ class FakeRobot(Node):
     def __init__(self, answers=True):
         super().__init__('test_mission_executor_robot')
         g = ReentrantCallbackGroup()
-        self.calls, self.reports = [], []
+        self.calls, self.reports, self.active = [], [], []
         self.nav = {'id': 0, 'status': '', 'paused': False}
         self.mute = threading.Event()
         self.link = self.create_publisher(Bool, f'{NS}/link', LATCHED)
@@ -37,6 +38,9 @@ class FakeRobot(Node):
         self.status = self.create_publisher(RobotMainStatus, f'{NS}/status', 10)
         self.create_subscription(String, f'{NS}/report',
                                  lambda m: self.reports.append(json.loads(m.data)), 10,
+                                 callback_group=g)
+        self.create_subscription(Bool, f'{NS}/active',
+                                 lambda m: self.active.append(m.data), LATCHED,
                                  callback_group=g)
         self.command = self.create_client(StringTrigger, f'{NS}/command', callback_group=g)
         self.create_timer(0.1, self._status, callback_group=g)
@@ -217,3 +221,18 @@ def test_restart_asks_for_help(tmp_path):
     with spinning(MissionExecutorNode, FakeRobot, args=params(tmp_path)) as (node, robot):
         robot.link.publish(Bool(data=True))
         assert until(lambda: (robot.last.get('need') or {}).get('kind') == 'restart')
+
+
+def test_says_whether_a_mission_is_open_without_c2(tmp_path):
+    with spinning(MissionExecutorNode, FakeRobot, args=params(tmp_path)) as (node, robot):
+        assert until(lambda: robot.active == [False])
+        start(node, robot, GOTO)
+        assert until(lambda: robot.active[-1])
+    # Restarted with no link: no report, but the open mission is known
+    with spinning(MissionExecutorNode, FakeRobot, args=params(tmp_path)) as (node, robot):
+        assert until(lambda: robot.active == [True])
+        assert not robot.reports
+        robot.link.publish(Bool(data=True))
+        ok, message = robot.ask('cancel')
+        assert ok, message
+        assert until(lambda: robot.active == [True, False])

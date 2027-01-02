@@ -1,0 +1,47 @@
+# goaway_docking: short, exact moves (/docking). Distances in m, turns in deg, speeds in m/s and rad/s.
+goaway_docking:
+    ros__parameters:
+        control_rate: 20.0
+        # A request's offsets: 0, or at least the minimum. max_distance is for x and y together.
+        min_distance: 0.10
+        max_distance: 2.0
+        min_rotation: 5.0
+        max_rotation: 45.0
+        # Close enough. nav2's own goal tolerance (0.25) is too wide for this
+        distance_tolerance: 0.05
+        rotation_tolerance: 3.0
+        max_corrections: 2                  # small extra moves when it stopped outside them
+
+        # [front, side, turn], inside velocity_smoother's limits (nav2_params.yaml)
+        speed_low: [0.15, 0.15, 0.3]
+        speed_mid: [0.25, 0.20, 0.5]
+        speed_high: [0.40, 0.30, 0.7]
+        min_speed: [0.15, 0.15, 0.2]        # the HTX walk stands still at 0.1 or less
+        gain: [1.5, 2.5, 1.5]               # speed per m (rad) left, back to the line, to the heading
+        decel: [0.3, 0.3, 0.6]              # braking before the target
+        accel: [0.3, 0.3, 1.0]              # only with safety off, else velocity_smoother does it
+        stop_early: [0.03, 1.0]             # m, deg: the robot rolls on
+        # The walk creeps forward when it turns or walks sideways. hold_back (m/s) lets it back up
+        # against that, only while it is too far forward. A request to go backward is always refused.
+        # 0 = never backward: then a longer sideways docking fails. turn_creep (m): how far too far
+        # forward a turn may still end
+        hold_back: 0.1
+        turn_creep: 0.15
+
+        # Obstacles: the body (front, back, side of base_footprint, as the costmap's footprint) on
+        # its way ahead in the local costmap. It waits, then gives up.
+        body: [0.38, 0.34, 0.16]
+        look_ahead: 0.6                     # the costmap comes twice a second: cover the way until then
+        obstacle_timeout: 10.0
+        clear_time: 0.5                     # free this long before it goes on
+        costmap_timeout: 1.5
+
+        stall_time: 10.0                    # no progress
+        timeout_factor: 2.0                 # time limit = factor x distance / speed + extra
+        timeout_extra: 15.0
+        status_timeout: 1.0
+        odom_timeout: 0.5
+        odom_jump: 0.3                      # m between two updates
+
+        # /yasmin_state to start from. Not waiting: C2 may be about to send the route's next part.
+        accept_states: [idle, canceled, navigation_failed, station, unlocalized]

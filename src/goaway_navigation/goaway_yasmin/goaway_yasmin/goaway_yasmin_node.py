@@ -99,8 +99,8 @@ from rclpy.time import Time
 from std_msgs.msg import String
 from std_srvs.srv import Trigger
 from tf2_ros import Buffer, TransformException, TransformListener
-from htxgrrt_msgs.msg import (NavigationPlan, NavigationPlanProgress, RobotMainStatus, Route,
-                              RouteSegment)
+from htxgrrt_msgs.msg import (DockingStatus, NavigationPlan, NavigationPlanProgress,
+                              RobotMainStatus, Route, RouteSegment)
 from htxgrrt_msgs.srv import RelocalizeTrigger, RouteTrigger
 from yasmin import Blackboard, State, StateMachine
 from yasmin_ros import set_ros_loggers
@@ -142,6 +142,15 @@ NAVPLAN_ACCEPTING_STATES = frozenset({
     RobotMainStatus.WAITING,
     RobotMainStatus.CHARGING,
 })
+
+
+def docking_refusal(docking):
+    """Why nothing may be driven during this DockingStatus (None: no docking so far), or None."""
+    if docking is None or docking.status != DockingStatus.EXECUTING:
+        return None
+    return (f'docking {docking.docking_id} is running; wait for it or cancel it '
+            '(/cancel_docking) first')
+
 
 # A route's end_action -> the FSM outcome that lands in its state. Anything else ends idle.
 END_OUTCOMES = {
@@ -215,6 +224,7 @@ class NavContext:
         self._wake = threading.Event()
 
         self._c2_status = ''
+        self._docking = None    # DockingStatus of the current or last docking
         # STATION's task lock. Survives UNLOCALIZED and ERROR; cleared by /station_release.
         self._station = False
 
@@ -244,6 +254,9 @@ class NavContext:
             String, '/system_error', self._system_error_cb, LATCHED)
         self.node.create_subscription(
             RobotMainStatus, '/robot_main_status', self._main_status_cb, 10)
+        # goaway_docking drives the robot while it is executing: no goal or route then
+        self.node.create_subscription(
+            DockingStatus, '/docking_status', self._docking_cb, LATCHED)
         self.node.create_service(Trigger, '/cancel_goal', self._cancel_goal_cb)
         # Volatile, matching quadruped_controller's subscription.
         self._navplan_pub = self.node.create_publisher(NavigationPlan, '/curr_navplan', 10)
@@ -275,11 +288,19 @@ class NavContext:
             self._c2_status = msg.data
         self._wake.set()
 
+    def _docking_cb(self, msg):
+        with self._lock:
+            self._docking = msg
+
     def _navgoal_cb(self, msg):
         with self._lock:
             state = self._state
-            if state == RobotMainStatus.IDLE:
+            docking = docking_refusal(self._docking)
+            if state == RobotMainStatus.IDLE and docking is None:
                 self._pending_goal = msg
+        if docking is not None:
+            yasmin.YASMIN_LOG_WARN(f'/lichtblick_navgoal dropped: {docking}')
+            return
         if state != RobotMainStatus.IDLE:
             yasmin.YASMIN_LOG_WARN(f"/lichtblick_navgoal dropped: robot is '{state}' (idle only)")
             return
@@ -345,6 +366,8 @@ class NavContext:
             state = self._state
             if not route.route_segments or not route.route_segments[0].waypoints:
                 reason = 'route has no waypoints'
+            elif docking_refusal(self._docking) is not None:
+                reason = docking_refusal(self._docking)
             elif state == RobotMainStatus.STATION:
                 reason = 'robot is at a station; release it (/station_release) first'
             elif state not in NAVPLAN_ACCEPTING_STATES:

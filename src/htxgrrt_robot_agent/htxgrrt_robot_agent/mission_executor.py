@@ -25,7 +25,7 @@ import time
 from htxgrrt_msgs.msg import RobotMainStatus
 from htxgrrt_msgs.srv import StringTrigger
 from htxgrrt_robot_agent.commands import parse_skills
-from mission_core.executor import MissionExecutor
+from mission_core.executor import LIVE, MissionExecutor
 from mission_core.store import Store
 import rclpy
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup, ReentrantCallbackGroup
@@ -83,6 +83,10 @@ class MissionExecutorNode(Node):
             SetBool, text('pause_service', '/goaway_quadruped_controller/quadruped_pause'))
         self._report_pub = self.create_publisher(
             String, text('report_topic', '/mission_executor/report'), LATCHED)
+        # Whether a mission is open, also without C2 (reports only go out while linked)
+        self._active_pub = self.create_publisher(
+            Bool, text('active_topic', '/mission_executor/active'), LATCHED)
+        self._active = None
 
         store = Store(missions_dir)
         try:
@@ -94,6 +98,7 @@ class MissionExecutorNode(Node):
                 f'{store.root} is not writable: missions will be refused. Create it on the robot '
                 'before starting the container, as its user')
         self.core = MissionExecutor(self, self, store, skills)
+        self._say_active()
 
         listen = lambda kind, name, fn, qos: self.create_subscription(  # noqa: E731
             kind, name, fn, qos, callback_group=group)
@@ -118,6 +123,14 @@ class MissionExecutorNode(Node):
             client.remove_pending_request(asked)
             self._settle(out, read, False, f'no answer from {client.srv_name}')
         self.core.tick()
+        self._say_active()
+
+    def _say_active(self):
+        m = self.core.view()
+        active = m is not None and m['state'] in LIVE
+        if active != self._active:
+            self._active = active
+            self._active_pub.publish(Bool(data=active))
 
     def _command_cb(self, request, response):
         try:
