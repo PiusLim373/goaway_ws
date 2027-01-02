@@ -143,6 +143,17 @@ def test_local_mission_and_its_photos(tmp_path):
         assert until(lambda: not (tmp_path / 'm_1').exists())
 
 
+def test_a_late_listener_gets_the_last_report(tmp_path):
+    with spinning(MissionExecutorNode, FakeRobot, args=params(tmp_path)) as (node, robot):
+        start(node, robot, WAIT)
+        assert until(lambda: robot.last['state'] == 'completed'), robot.last
+        late = []
+        robot.create_subscription(String, f'{NS}/report',
+                                  lambda m: late.append(json.loads(m.data)), LATCHED)
+        assert until(lambda: late)
+        assert late[-1]['state'] == 'completed'
+
+
 def test_goto_ends_when_the_robot_arrives(tmp_path):
     with spinning(MissionExecutorNode, FakeRobot, args=params(tmp_path)) as (node, robot):
         start(node, robot, GOTO)

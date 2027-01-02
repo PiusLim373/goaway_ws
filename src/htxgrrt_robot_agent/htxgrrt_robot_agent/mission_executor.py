@@ -82,7 +82,7 @@ class MissionExecutorNode(Node):
         self._pause = client(
             SetBool, text('pause_service', '/goaway_quadruped_controller/quadruped_pause'))
         self._report_pub = self.create_publisher(
-            String, text('report_topic', '/mission_executor/report'), 10)
+            String, text('report_topic', '/mission_executor/report'), LATCHED)
 
         store = Store(missions_dir)
         try:
