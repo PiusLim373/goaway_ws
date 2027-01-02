@@ -41,7 +41,7 @@ export function JoystickDisplay({ x = 0, y = 0, label = '', hints, size = 160, m
   }
 
   return (
-    <div className="flex flex-col items-center gap-1">
+    <div className="flex flex-col items-center gap-1" data-guide="joystick">
       {label && (
         <span
           style={{
@@ -209,7 +209,7 @@ export function AxisKnob({ label, value = 0, onChange, orientation = 'v', maxVal
   return (
     <div
       className="flex flex-col items-center gap-0.5"
-      style={isV ? { width: svgW + 8 } : { flexDirection: 'row', alignItems: 'center', gap: 4 }}
+      style={isV ? { minWidth: svgW + 8 } : { flexDirection: 'row', alignItems: 'center', gap: 4 }}
     >
       <span
         style={{

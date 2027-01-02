@@ -7,8 +7,10 @@ const MODES = [
 ]
 const UPRIGHT = { mode: 4, label: 'UPRIGHT WALK' }
 
-const arrowBtn = (disabled, label, onClick, size = { width: 40 }) => (
+// guide: its name in the on-screen guides (goaway_llm/guides.json), as every data-guide
+const arrowBtn = (guide, disabled, label, onClick, size = { width: 40 }) => (
   <button
+    data-guide={guide}
     onClick={onClick}
     disabled={disabled}
     style={{
@@ -111,16 +113,16 @@ export function GearShift({ mode, onModeChange, disabled, uprightAvailable }) {
       </span>
 
       <div className="flex gap-1" style={{ alignItems: 'stretch' }}>
-        {arrowBtn(disabled || upright || mode <= 1, '◀', () => onModeChange(mode - 1))}
+        {arrowBtn('gear.left', disabled || upright || mode <= 1, '◀', () => onModeChange(mode - 1))}
 
         {MODES.map((m) => tile(m, mode === m.mode))}
 
-        {arrowBtn(disabled || mode >= 3, '▶', () => onModeChange(mode + 1))}
+        {arrowBtn('gear.right', disabled || mode >= 3, '▶', () => onModeChange(mode + 1))}
       </div>
 
       {underStandLock(tile(UPRIGHT, upright))}
       {underStandLock(
-        arrowBtn(!canBranch, upright ? '▲' : '▼', () => onModeChange(upright ? 2 : UPRIGHT.mode), {
+        arrowBtn('gear.upright', !canBranch, upright ? '▲' : '▼', () => onModeChange(upright ? 2 : UPRIGHT.mode), {
           flex: 1,
           minWidth: 0,
           height: 24,

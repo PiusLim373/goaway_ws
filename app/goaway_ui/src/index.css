@@ -105,6 +105,23 @@
   animation: pulse-soft 1.2s ease-in-out infinite;
 }
 
+.footer-pause {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 39px;
+  border: none;
+  border-radius: 4px;
+  background: #F59E0B;
+  color: #1C1204;
+  font: 600 11px var(--font-mono);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+.footer-pause:hover { background: #D97706; }
+.footer-pause:disabled { opacity: 0.35; background: #F59E0B; cursor: not-allowed; }
+
 @layer components {
   .panel {
     background: var(--panel-bg);

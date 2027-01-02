@@ -8,6 +8,7 @@ import archiver from 'archiver'
 import crypto from 'crypto'
 import multer from 'multer'
 import { fileURLToPath } from 'url'
+import { assistantRouter } from './server/assistant.js'
 
 const PORT = process.env.PORT || 3001
 const isProd = process.env.NODE_ENV === 'production'
@@ -25,6 +26,25 @@ const app = express()
 if (!isProd) {
   app.use(cors({ origin: 'http://localhost:5173' }))
 }
+
+// The camera node (goaway_ws), loopback only
+const CAMERA_URL = process.env.GOAWAY_CAMERA_URL || 'http://127.0.0.1:8091'
+
+// The chat. Before express.json(): a conversation with pictures is over its size limit.
+app.use('/api/assistant', assistantRouter({
+  dir: process.env.GOAWAY_LLM_DIR || path.join(__dirname, '..', 'goaway_llm'),
+  profile: process.env.GOAWAY_SKILLS || 'robot',
+  cameraUrl: CAMERA_URL,
+  timeZone: process.env.GOAWAY_TZ || undefined,
+  warm: true,
+  llm: {
+    url: process.env.GOAWAY_LLM_URL || 'http://127.0.0.1:11434',
+    model: process.env.GOAWAY_LLM_MODEL || 'qwen3.8:27b',
+    think: process.env.GOAWAY_LLM_THINK || 'low',
+    context: Number(process.env.GOAWAY_LLM_CONTEXT || 32768),
+  },
+}))
+
 app.use(express.json())
 
 // The header's api ping (hooks/usePing.js)
@@ -65,8 +85,6 @@ app.post('/api/system/reboot/:target', (req, res) => {
 
 // Live camera pictures for the C2: from the camera node, which binds loopback only and works only
 // while someone asks. The first picture can take over 2 s.
-const CAMERA_URL = process.env.GOAWAY_CAMERA_URL || 'http://127.0.0.1:8091'
-
 app.get('/camera/:file', async (req, res) => {
   const { file } = req.params
   if (!/^[A-Za-z0-9_]{1,64}\.jpg$/.test(file)) return res.status(404).json({ error: 'no such camera' })

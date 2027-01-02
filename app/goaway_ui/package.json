@@ -8,7 +8,8 @@
     "build": "vite build",
     "lint": "oxlint",
     "preview": "vite preview",
-    "backend": "node ui_backend.js"
+    "backend": "node ui_backend.js",
+    "test": "node --test 'server/test/*.test.js' 'test/*.test.js'"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.1",

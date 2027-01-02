@@ -24,6 +24,13 @@ ros.on('close', () => {
   reconnectTimer = setTimeout(() => ros.connect(WS_URL), 2000)
 })
 
+// /lf/lowstate on the robot; ?lowstate=/lowstate in Sim2Sim, which has no lf/ topics.
+export const LOWSTATE_TOPIC = new URLSearchParams(window.location.search).get('lowstate') || '/lf/lowstate'
+
+// goaway_odometry's status (JSON, 1 Hz). After a skill FAST_LIO restarts only once the robot
+// stands still; until then odom runs on the legs.
+export const ODOM_STATUS_TOPIC = '/goaway_odometry/status'
+
 const CONTROLLER = '/goaway_quadruped_controller'
 
 // Memoized publishers — one Topic instance per topic name

@@ -1,0 +1,8 @@
+{
+  "sim": [
+    "stand", "lie_down", "walk_mode", "damp", "recovery", "use_htx", "use_unitree",
+    "donkey_kick", "quick_buck", "front_flip", "back_flip", "side_flip_left", "side_flip_right",
+    "upright_walk", "come_down", "shake_hand_left", "shake_hand_right", "wave_left", "wave_right", "arm_back"
+  ],
+  "robot": ["stand", "lie_down", "walk_mode", "damp", "recovery", "use_htx", "use_unitree"]
+}

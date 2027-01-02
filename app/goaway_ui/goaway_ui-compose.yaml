@@ -10,6 +10,15 @@ services:
       - PORT=3001
       # Map store shared with goaway_ws (mapping_manager) and the C2
       - GOAWAY_MAPS_DIR=/home/htxgrrt/.htxgrrt/maps
+      # The chat: Ollama on this machine's loopback (on the robot: the PC's SSH tunnel)
+      - GOAWAY_LLM_URL=http://127.0.0.1:11434
+      - GOAWAY_LLM_MODEL=qwen3.8:27b
+      - GOAWAY_LLM_THINK=low
+      - GOAWAY_LLM_CONTEXT=32768
+      - GOAWAY_LLM_DIR=/app/goaway_llm
+      # Which list of goaway_llm/skills.json the chat may use: robot = no tricks, sim = all
+      - GOAWAY_SKILLS=robot
+      - GOAWAY_TZ=Asia/Singapore
       # https needs certs and rosbridge on wss
       # - GOAWAY_TLS_CERT=/app/certs/goaway_go2.crt
       # - GOAWAY_TLS_KEY=/app/certs/goaway_go2.key
@@ -20,3 +29,6 @@ services:
       # Optional
       - /home/htxgrrt/.htxgrrt/app/goaway_ui/dist:/app/dist:ro
       - /home/htxgrrt/.htxgrrt/app/goaway_ui/ui_backend.js:/app/ui_backend.js:ro
+      # Required by ui_backend.js: the chat's server and its instructions
+      - /home/htxgrrt/.htxgrrt/app/goaway_ui/server:/app/server:ro
+      - /home/htxgrrt/.htxgrrt/app/goaway_llm:/app/goaway_llm:ro

@@ -3,6 +3,7 @@ import { useTopicActivity } from '../../hooks/useTopicActivity'
 import { startMapping, stopMapping } from '../../services/rosbridge'
 import { imageToCells, loadMapImage } from '../../lib/gridCodec'
 import { todayPrefix } from '../../lib/dates'
+import { DotIcon, DownloadIcon, PencilIcon, PlusIcon, RefreshIcon, TrashIcon, UploadIcon, WarnIcon, XIcon } from '../ui/Icons'
 import { MapEditorModal } from '../ui/MapEditorModal'
 import { Toast } from '../ui/Toast'
 import { WarningModal } from '../ui/WarningModal'
@@ -58,8 +59,8 @@ function MapIdTag({ mapId, onCopied }) {
   )
 }
 
-// The session on top (＋ NEW MAP -> name + START -> mapping +
-// ✎ EDIT & SAVE), the maps in the system below it, always shown (edit, download, delete,
+// The session on top (NEW MAP -> name + START -> mapping +
+// EDIT & SAVE), the maps in the system below it, always shown (edit, download, delete,
 // upload). blocked: navigation owns the robot (unpaused); mapping_manager refuses then.
 export function MappingWidget({ blocked }) {
   const { active, lastMsg } = useTopicActivity(STATUS_TOPIC, 'std_msgs/String', 3000)
@@ -264,21 +265,25 @@ export function MappingWidget({ blocked }) {
 
   // -- render ---------------------------------------------------------------
 
-  let line, color = 'var(--text-dim)'
+  let line, LineIcon = null, color = 'var(--text-dim)'
   if (!active) {
-    line = '⚠ mapping_manager not running'
+    line = 'mapping_manager not running'
+    LineIcon = WarnIcon
     color = '#EF4444'
   } else if (state === 'starting') {
-    line = '⟳ Starting slam_toolbox…'
+    line = 'Starting slam_toolbox…'
+    LineIcon = RefreshIcon
     color = 'var(--accent-blue)'
   } else if (mapping) {
     line = st.map_size ? `map ${st.map_size[0]} × ${st.map_size[1]} m · ` : ''
     line += "walk slowly, don't spin on the spot"
   } else if (state === 'saving') {
-    line = '⟳ Saving the map…'
+    line = 'Saving the map…'
+    LineIcon = RefreshIcon
     color = 'var(--accent-blue)'
   } else if (opening) {
-    line = `⟳ Opening ${id8(opening)} in the editor…`
+    LineIcon = RefreshIcon
+    line = `Opening ${id8(opening)} in the editor…`
     color = 'var(--accent-blue)'
   } else {
     line = st?.last_saved ? `Last saved: ${st.last_saved_name || '?'} (${id8(st.last_saved)})` : 'Ready'
@@ -287,7 +292,7 @@ export function MappingWidget({ blocked }) {
   const nameHint = !creating || state !== 'idle' ? null
     : name && !validName ? 'Letters, digits and _ only'
     : blocked ? 'Navigation owns the robot: pause it to start mapping'
-    : nameTaken ? `⚠ "${name}" is already used: ${DUP_NOTE}`
+    : nameTaken ? `"${name}" is already used: ${DUP_NOTE}`
     : null
   const side = nameHint ?? result?.text ?? (state === 'idle' && st?.message?.startsWith('map NOT') ? st.message : null)
 
@@ -307,7 +312,7 @@ export function MappingWidget({ blocked }) {
           {inSession ? (
             <>
               <span style={{ ...mono, ...ellipsis, flex: 1, fontSize: 12, color: mapping ? '#22C55E' : 'var(--accent-blue)' }}>
-                ● MAPPING {st.map_name}
+                <DotIcon size={10} style={{ display: 'inline', verticalAlign: '-1px', marginRight: 5 }} />MAPPING {st.map_name}
                 <span style={{ color: 'var(--text-dim)', fontSize: 10 }}> {id8(st.map_id)}</span>
                 {mapping ? ` — ${clock(st.started_at)}` : ''}
                 {mapping && st.scans_paused && (
@@ -316,18 +321,20 @@ export function MappingWidget({ blocked }) {
               </span>
               <button
                 onClick={stop}
+                data-guide="map.save"
                 disabled={!canStop}
                 className="btn-icon"
                 title={canStop ? 'Stop, save to png/<map_id>.png, then open the map editor' : undefined}
                 style={{ ...bigBtn, opacity: canStop ? 1 : 0.4, borderColor: canStop ? '#EF4444' : undefined }}
               >
-                ✎ EDIT &amp; SAVE
+                <PencilIcon size={13} style={{ marginRight: 5 }} />EDIT &amp; SAVE
               </button>
             </>
           ) : creating || state === 'starting' ? (
             <>
               <span style={labelStyle}>MAP NAME</span>
               <input
+                data-guide="map.name"
                 value={name}
                 autoFocus
                 onChange={(e) => setName(e.target.value.trim())}
@@ -359,45 +366,48 @@ export function MappingWidget({ blocked }) {
               />
               <button
                 onClick={start}
+                data-guide="map.start"
                 disabled={!canStart}
                 className="btn-icon"
                 title={canStart ? 'Start a mapping session' : undefined}
                 style={{ ...bigBtn, opacity: canStart ? 1 : 0.4, borderColor: canStart ? 'var(--accent-bright)' : undefined }}
               >
-                ● START
+                <DotIcon size={12} style={{ marginRight: 5 }} />START
               </button>
               <button
                 onClick={() => setCreating(false)}
                 disabled={busy || state === 'starting'}
                 className="btn-icon"
                 title="Cancel (Esc)"
+                aria-label="Cancel"
                 style={{ ...bigBtn, padding: '6px 10px' }}
               >
-                ✕
+                <XIcon size={13} />
               </button>
             </>
           ) : (
             <button
               onClick={openNew}
+              data-guide="map.new"
               disabled={!active || state !== 'idle'}
               className="btn-icon"
               title="Name a new map, then start mapping"
               style={{ ...bigBtn, borderColor: active && state === 'idle' ? 'var(--accent-bright)' : undefined }}
             >
-              ＋ NEW MAP
+              <PlusIcon size={13} style={{ marginRight: 5 }} />NEW MAP
             </button>
           )}
         </div>
 
         {/* State on the left, the last result / name hint on the right: one line */}
         <div className="flex items-center justify-between gap-3" style={{ minHeight: 16, minWidth: 0 }}>
-          <span style={{ ...mono, ...ellipsis, fontSize: 11, color }}>{line}</span>
+          <span style={{ ...mono, ...ellipsis, fontSize: 11, color }}>{LineIcon && <LineIcon size={12} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />}{line}</span>
           {side && (
             <span
               title={side}
               style={{
                 ...mono, ...ellipsis, fontSize: 10,
-                color: nameHint?.startsWith('⚠') ? '#F59E0B'
+                color: nameHint && nameTaken && !blocked ? '#F59E0B'
                   : nameHint || (result && !result.ok) || !result ? '#F87171' : 'var(--text-dim)',
               }}
             >
@@ -419,7 +429,7 @@ export function MappingWidget({ blocked }) {
             disabled={busy || storeError != null}
             title="Add a map: pick its .png and .yaml together"
           >
-            ⬆ Upload .png + .yaml
+            <UploadIcon size={12} style={{ marginRight: 5 }} />Upload .png + .yaml
           </button>
           <input
             ref={uploadRef} type="file" accept=".png,.yaml,.yml" multiple
@@ -429,9 +439,9 @@ export function MappingWidget({ blocked }) {
         {uploadError && <div style={{ ...mono, fontSize: 10, color: '#EF4444' }}>{uploadError}</div>}
 
         {storeError ? (
-          <div style={{ ...mono, fontSize: 11, color: '#EF4444' }}>⚠ Maps unavailable: {storeError}</div>
+          <div style={{ ...mono, fontSize: 11, color: '#EF4444' }}>Maps unavailable: {storeError}</div>
         ) : localMaps.length === 0 ? (
-          <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>No maps yet: ＋ NEW MAP, or upload one.</div>
+          <div style={{ fontSize: 12, color: 'var(--text-dim)' }}>No maps yet: click NEW MAP, or upload one.</div>
         ) : localMaps.map((entry) => (
           <MapRow
             key={entry.map_id} entry={entry} busy={busy} opening={opening}
@@ -504,7 +514,7 @@ function MapRow({ entry, busy, opening, onOpen, onRemove, onCopied }) {
           onClick={() => onOpen(entry.map_id)} disabled={busy || opening != null}
           title={readOnly ? 'Open in the map editor (read-only: Save as only)' : 'Open in the map editor (Save / Save as)'}
         >
-          {opening === entry.map_id ? '⟳ Opening…' : readOnly ? '✎ Open' : '✎ Edit'}
+          <PencilIcon size={12} style={{ marginRight: 5 }} />{opening === entry.map_id ? 'Opening…' : readOnly ? 'Open' : 'Edit'}
         </button>
         <a
           className="btn-icon"
@@ -513,7 +523,7 @@ function MapRow({ entry, busy, opening, onOpen, onRemove, onCopied }) {
           download={`${entry.name || 'map'}_${id8(entry.map_id)}.zip`}
           title="Zip of the .png + .yaml (named by map_id)"
         >
-          ⬇ Download
+          <DownloadIcon size={12} style={{ marginRight: 5 }} />Download
         </a>
         {!readOnly && (
           <button
@@ -521,7 +531,7 @@ function MapRow({ entry, busy, opening, onOpen, onRemove, onCopied }) {
             style={{ fontSize: 11, padding: '4px 8px', borderColor: '#DC2626', color: '#DC2626' }}
             onClick={() => onRemove(entry)} disabled={busy}
           >
-            ✕ Delete
+            <TrashIcon size={12} style={{ marginRight: 5 }} />Delete
           </button>
         )}
       </div>

@@ -31,7 +31,7 @@ export function SpeedSelector({ speed, onChange, trackLen = 80, limits }) {
     : '') + 'Drag, or press < / > (click this panel first if Lichtblick has the keyboard).'
 
   return (
-    <div className="flex flex-col items-center gap-0.5" title={title}>
+    <div className="flex flex-col items-center gap-0.5" title={title} data-guide="speed">
       <span
         style={{
           fontFamily: 'var(--font-mono)',

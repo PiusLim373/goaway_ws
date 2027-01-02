@@ -17,6 +17,7 @@ RUN npm ci --omit=dev
 
 COPY --from=build /app/dist ./dist
 COPY app/goaway_ui/ui_backend.js ./
+COPY app/goaway_ui/server ./server
 
 RUN chown -R node:node /app
 USER node

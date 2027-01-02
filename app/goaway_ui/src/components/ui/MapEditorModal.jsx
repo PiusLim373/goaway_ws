@@ -1,3 +1,5 @@
+import { ABOVE_FOOTER } from '../../lib/layout'
+import { CheckIcon, WarnIcon } from './Icons'
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { suspendKeyboard } from '../../hooks/useKeyboard'
 import {
@@ -660,8 +662,8 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col"
-      style={{ background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(4px)' }}
+      className="fixed z-50 flex flex-col"
+      style={{ ...ABOVE_FOOTER, background: 'rgba(0,0,0,0.85)', backdropFilter: 'blur(4px)' }}
       role="dialog"
       aria-modal="true"
     >
@@ -778,7 +780,7 @@ export function MapEditorModal({ open, source, existingNames = [], onSave, onClo
                   disabled={cropIsWhole}
                   title={cropIsWhole ? 'The box covers the whole map' : 'Keep only the box (Enter)'}
                 >
-                  Apply ✓
+                  <CheckIcon size={13} style={{ marginRight: 5 }} />Apply
                 </button>
                 <button
                   className="btn-icon" style={{ height: 26 }}
@@ -1046,7 +1048,7 @@ function NamePromptModal({ prompt, setPrompt, valid, duplicate, busy, onConfirm 
         )}
         {duplicate && (
           <div style={{ fontSize: 12, color: '#F59E0B' }}>
-            <span style={{ marginRight: 4 }}>⚠</span>
+            <WarnIcon size={13} style={{ display: 'inline', verticalAlign: '-2px', marginRight: 5 }} />
             <strong>&quot;{prompt.value}&quot; is already used by another map.</strong> Both are
             kept: the map_id is the unique key, the name is only a label.
           </div>
@@ -1142,8 +1144,8 @@ function Divider() {
 function Scrim({ children }) {
   return (
     <div
-      className="fixed inset-0 flex items-center justify-center"
-      style={{ zIndex: 60, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)' }}
+      className="fixed flex items-center justify-center"
+      style={{ ...ABOVE_FOOTER, zIndex: 60, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)' }}
       role="dialog"
       aria-modal="true"
     >

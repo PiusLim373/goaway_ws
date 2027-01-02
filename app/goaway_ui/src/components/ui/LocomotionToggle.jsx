@@ -23,6 +23,7 @@ export function LocomotionToggle({ options, value, target, enabled, onRequest })
   return (
     <button
       role="switch"
+      data-guide="loco.switch"
       aria-checked={on}
       onClick={() => other && onRequest(other.policy)}
       disabled={!enabled}

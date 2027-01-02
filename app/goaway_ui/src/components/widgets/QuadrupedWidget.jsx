@@ -1,11 +1,12 @@
 import { Fragment, useState, useEffect, useRef, useCallback, useMemo } from 'react'
-import { publishQuadrupedCmdVel, callService, subscribe, releaseStation } from '../../services/rosbridge'
+import { LOWSTATE_TOPIC, ODOM_STATUS_TOPIC, publishQuadrupedCmdVel, callService, subscribe, releaseStation } from '../../services/rosbridge'
 import { useTopicActivity } from '../../hooks/useTopicActivity'
 import { useYasminState } from '../../hooks/useYasminState'
 import { GearShift } from '../ui/GearShift'
 import { SpeedSelector } from '../ui/SpeedSelector'
 import { HeightMapLegend, LEGEND_W } from '../ui/HeightMapLegend'
 import { JoystickDisplay, AxisKnob } from '../ui/JoystickDisplay'
+import { CheckIcon, DotIcon, PauseIcon, RefreshIcon, WarnIcon, XIcon } from '../ui/Icons'
 import { WarningModal } from '../ui/WarningModal'
 import { LocomotionToggle } from '../ui/LocomotionToggle'
 import { FlipMenuCard, SkillCard, SkillPairCard } from '../ui/SkillCard'
@@ -112,13 +113,6 @@ const ARM_OUT = {
   wave_right: ['WAVING THE RIGHT ARM', 'RIGHT ▶'],
 }
 
-// /lf/lowstate on the robot; ?lowstate=/lowstate in Sim2Sim, which has no lf/ topics.
-const LOWSTATE_TOPIC = new URLSearchParams(window.location.search).get('lowstate') || '/lf/lowstate'
-
-// goaway_odometry's status (JSON, 1 Hz). After a skill FAST_LIO restarts only once the robot
-// stands still; until then odom runs on the legs.
-const ODOM_STATUS_TOPIC = '/goaway_odometry/status'
-
 // True while the safety teleop works (goaway_quadruped_controller holds an assisted_teleop
 // goal, i.e. nav2 is up). Latched, 1 Hz heartbeat.
 const SAFETY_READY_TOPIC = '/goaway_quadruped_controller/safety_ready'
@@ -152,6 +146,9 @@ const bannerStyle = (color) => ({
   color,
   padding: '4px 12px',
   borderBottom: '1px solid var(--border)',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 7,
 })
 
 const RELEASE_CONFIRM = {
@@ -169,7 +166,7 @@ const SW_KNOB = 16
 
 function SafetyBar({ off, onToggle, obstacle }) {
   return (
-    <div className="flex items-center justify-center gap-3" style={{ minWidth: 0, flexShrink: 0 }}>
+    <div className="flex items-center justify-center gap-3" data-guide="safety" style={{ minWidth: 0, flexShrink: 0 }}>
       <span style={{ ...labelStyle, marginBottom: 0 }}>SAFETY</span>
       <button
         role="switch"
@@ -220,8 +217,8 @@ function SafetyBar({ off, onToggle, obstacle }) {
         </span>
       </button>
       {obstacle ? (
-        <span className="flash-warn" style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#EF4444', minWidth: 0 }}>
-          ⚠ OBSTACLE AHEAD — LET GO TO DRIVE AGAIN
+        <span className="flash-warn" style={{ display: 'flex', alignItems: 'center', gap: 6, fontFamily: 'var(--font-mono)', fontSize: 11, color: '#EF4444', minWidth: 0 }}>
+          <WarnIcon size={13} />OBSTACLE AHEAD — LET GO TO DRIVE AGAIN
         </span>
       ) : (
         <span style={{ fontFamily: 'var(--font-mono)', fontSize: 10, lineHeight: 1.4, color: 'var(--text-dim)', minWidth: 0 }}>
@@ -606,6 +603,7 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
         enabled={enabled}
         running={rawMode === cmd}
         title={enabled ? label : hint}
+        guide={cmd === 'recovery_stand' ? 'skill.recovery' : undefined}
         onClick={() => runCmd(cmd)}
       />
     )
@@ -693,65 +691,67 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
 
         {(modeFault || !statusActive) && (
           <div className="flash-warn" style={bannerStyle('#EF4444')}>
+            <WarnIcon size={13} />
             {modeFault
-              ? '⚠ UNKNOWN ROBOT MODE — MOVEMENT DISABLED'
-              : '⚠ NO STATUS FEED — MOVEMENT DISABLED'}
+              ? 'UNKNOWN ROBOT MODE — MOVEMENT DISABLED'
+              : 'NO STATUS FEED — MOVEMENT DISABLED'}
           </div>
         )}
 
         {htxOff && (
           <div className="flash-warn" style={bannerStyle('#EF4444')}>
-            ⚠ HTX NOT DRIVING — PRESS E-STOP (DAMP)
+            <WarnIcon size={13} />HTX NOT DRIVING — PRESS E-STOP (DAMP)
           </div>
         )}
 
         {safetyOff && !isUpright && !blocked && (
           <div className="flash-warn" style={bannerStyle('#EF4444')}>
-            ⚠ SAFETY OFF — NO OBSTACLE CHECK
+            <WarnIcon size={13} />SAFETY OFF — NO OBSTACLE CHECK
           </div>
         )}
 
         {!safetyOff && !safetyReady && !isUpright && !blocked && statusActive && (
           <div style={bannerStyle('#F59E0B')}>
-            ⚠ SAFETY NOT READY — NAV2 NOT RUNNING, TURN SAFETY OFF TO DRIVE
+            <WarnIcon size={13} />SAFETY NOT READY — NAV2 NOT RUNNING, TURN SAFETY OFF TO DRIVE
           </div>
         )}
 
         {busyLabel && (
           <div style={bannerStyle('var(--accent-blue)')}>
-            ● {busyLabel} IN PROGRESS — CONTROLS LOCKED UNTIL IT HANDS BACK
+            <DotIcon size={11} /><span>{busyLabel} IN PROGRESS — CONTROLS LOCKED UNTIL IT HANDS BACK</span>
           </div>
         )}
 
         {tipped && (
           <div style={bannerStyle('#F59E0B')}>
-            ⚠ TIPPED — ARM PUT BACK, STANDING UP AGAIN
+            <WarnIcon size={13} />TIPPED — ARM PUT BACK, STANDING UP AGAIN
           </div>
         )}
 
         {scanLost && (
           <div style={bannerStyle('#F59E0B')}>
-            ⚠ HEIGHT SCAN LOST — WALKING AS IF ON FLAT GROUND, KEEP OFF STAIRS
+            <WarnIcon size={13} />HEIGHT SCAN LOST — WALKING AS IF ON FLAT GROUND, KEEP OFF STAIRS
           </div>
         )}
 
         {lioWaiting && (
           <div style={bannerStyle('#F59E0B')}>
+            <WarnIcon size={13} />
             {odom.source === 'fused'
-              ? '⚠ ODOM ON THE LEGS ONLY — STOP A MOMENT TO RESTART FAST_LIO'
-              : '⚠ FAST_LIO OFF — STOP A MOMENT TO RESTART IT'}
+              ? 'ODOM ON THE LEGS ONLY — STOP A MOMENT TO RESTART FAST_LIO'
+              : 'FAST_LIO OFF — STOP A MOMENT TO RESTART IT'}
           </div>
         )}
 
         {lioSettling && (
           <div style={bannerStyle('var(--accent-blue)')}>
-            ⟳ FAST_LIO STARTING — HOLD STILL
+            <RefreshIcon size={13} />FAST_LIO STARTING — HOLD STILL
           </div>
         )}
 
         {switching && (
           <div style={bannerStyle('var(--accent-blue)')}>
-            ⟳ SWITCHING TO {switching.target.toUpperCase()} LOCOMOTION…
+            <RefreshIcon size={13} /><span>SWITCHING TO {switching.target.toUpperCase()} LOCOMOTION…</span>
           </div>
         )}
 
@@ -805,10 +805,11 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
                 <button
                   onClick={onPause}
+                  data-guide="robot.pause"
                   className="btn-icon"
                   style={{ padding: '8px 20px', fontSize: 12 }}
                 >
-                  ⏸ Pause Robot
+                  <PauseIcon size={14} style={{ marginRight: 6 }} />Pause Robot
                 </button>
                 {atStation && (
                   <button
@@ -877,7 +878,7 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
                     </span>
                   </div>
                 ) : (
-                  <div className="flex gap-2">
+                  <div className="flex gap-2" data-guide="skills">
                     {SKILLS.map(renderSkill)}
                     {renderFlips()}
                   </div>
@@ -943,10 +944,11 @@ export function QuadrupedWidget({ heldKeys, status, statusActive, blocked, onPau
               style={{ fontFamily: 'var(--font-mono)', fontSize: 10, color: 'var(--text-dim)' }}
             >
               <span>↑↓ Forward/Back  ←→ Strafe  ⇧+←→ Yaw{!isUpright && '  < > Speed'}</span>
-              <span style={{ color: isWalkMode ? '#22C55E' : '#EF4444', fontSize: 11, flexShrink: 0 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: isWalkMode ? '#22C55E' : '#EF4444', fontSize: 11, flexShrink: 0 }}>
+                {isWalkMode ? <CheckIcon size={12} /> : <XIcon size={12} />}
                 {isWalkMode
-                  ? `✓ ${isUpright ? 'Upright' : 'Walk'} — joystick active`
-                  : armOut || armBack ? '✗ Arm out — driving stopped' : '✗ Walk mode required'}
+                  ? `${isUpright ? 'Upright' : 'Walk'} — joystick active`
+                  : armOut || armBack ? 'Arm out — driving stopped' : 'Walk mode required'}
               </span>
             </div>
           </div>

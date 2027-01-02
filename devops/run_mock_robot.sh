@@ -9,6 +9,9 @@
 #   VA=1         also the stand-in video analytics, buttons on :8090 (app/va_mock)
 #   MJLAB_PATH   unitree_rl_mjlab checkout (default: next to goaway_ws)
 #   SIM_CONFIG   simulator config (default: $MJLAB_PATH/simulate/config_goaway.yaml)
+#   CAMERA=0     skip the stand-in front camera (devops/sim_camera.py, for the chat's photos)
+#   SIM_PYTHON   python with mujoco, websockets and PIL (default: conda env unitree_rl_mjlab)
+#   AUTO_STAND=0 leave HTX in Off, as after a real start with HTX active
 #   UI=0         skip goaway_ui
 #   HEADLESS=1   no simulator window (needs a display server anyway: uses Xvfb if installed)
 set -u
@@ -18,6 +21,9 @@ SIM_BIN=$MJLAB/simulate/build/unitree_mujoco
 SIM_CONFIG=${SIM_CONFIG:-$MJLAB/simulate/config_goaway.yaml}
 UI=${UI:-1}
 VA=${VA:-0}
+CAMERA=${CAMERA:-1}
+AUTO_STAND=${AUTO_STAND:-1}
+SIM_PYTHON=${SIM_PYTHON:-$HOME/miniconda3/envs/unitree_rl_mjlab/bin/python}
 C_WS=/home/htxgrrt/.htxgrrt/app/goaway_ws
 LOG=$WS/log/goaway_mock
 C_LOG=$C_WS/log/goaway_mock
@@ -42,6 +48,7 @@ cleanup() {
         kill -INT -\$g 2>/dev/null
         for i in \$(seq 20); do kill -0 -\$g 2>/dev/null || break; sleep 0.5; done
         kill -KILL -\$g 2>/dev/null; rm -f \$f" 2>/dev/null
+    [ -n "${CAMERA_PID:-}" ] && kill "$CAMERA_PID" 2>/dev/null
     [ -n "${SIM_PID:-}" ] && kill -INT "$SIM_PID" 2>/dev/null && sleep 1 && kill -KILL "$SIM_PID" 2>/dev/null
     [ -n "${XVFB_PID:-}" ] && kill "$XVFB_PID" 2>/dev/null
     [ "$UI" = 1 ] && GOAWAY_WS_PATH=$WS docker compose -f "$UI_COMPOSE" down > /dev/null 2>&1
@@ -72,8 +79,17 @@ docker exec -d goaway_build bash -c "
     source $C_WS/custom.env > /dev/null 2>&1
     set -a; source $C_WS/app/goaway_ws/bootup.env; set +a
     exec setsid bash -c 'echo \$\$ > $C_LOG/stack.pgid; exec ros2 launch goaway_master sim2sim.launch.py \
-        auto_stand:=true mock_switcher:=htx robot_id:=\$ROBOT_ID c2_bypass:=\${C2_BYPASS:-1} $*' \
+        auto_stand:=$([ "$AUTO_STAND" = 1 ] && echo true || echo false) mock_switcher:=htx robot_id:=\$ROBOT_ID c2_bypass:=\${C2_BYPASS:-1} $*' \
         > $C_LOG/stack.log 2>&1"
+
+if [ "$CAMERA" = 1 ]; then
+    if [ -x "$SIM_PYTHON" ]; then
+        "$SIM_PYTHON" "$WS/devops/sim_camera.py" --config "$SIM_CONFIG" --mjlab "$MJLAB" > "$LOG/camera.log" 2>&1 &
+        CAMERA_PID=$!
+    else
+        echo "run_mock_robot: no python at $SIM_PYTHON, so no front camera (SIM_PYTHON)"
+    fi
+fi
 
 if [ "$UI" = 1 ]; then
     GOAWAY_WS_PATH=$WS docker compose -f "$UI_COMPOSE" up -d > "$LOG/ui.log" 2>&1 \
@@ -85,6 +101,11 @@ if [ "$VA" = 1 ]; then
         || echo "run_mock_robot: va_mock did not start, see $LOG/va.log"
 fi
 
+if [ "$AUTO_STAND" != 1 ]; then
+    echo "run_mock_robot: started, HTX stays in Off (UI http://localhost:3001, in a minute or two)"
+    wait "$SIM_PID"
+    exit
+fi
 echo "run_mock_robot: waiting for the robot to stand (emulated build: a minute or two)"
 for i in $(seq 240); do
     grep -q "standing on the walk policy" "$LOG/stack.log" 2>/dev/null && break
@@ -95,7 +116,7 @@ done
 grep -q "standing on the walk policy" "$LOG/stack.log" 2>/dev/null && cat <<EOF
 
   mock robot up ($(grep -E '^ROBOT_ID=' "$WS/app/goaway_ws/bootup.env" | cut -d= -f2), standing on the walk policy)
-    UI          http://localhost:3001   (navplan tester: /navplan_tester.html)
+    UI          http://localhost:3001/?lowstate=/lowstate   (navplan tester: /navplan_tester.html)
     rosbridge   ws://localhost:9090
     logs        $LOG
   Ctrl-C stops the simulator, the stack and the UI.

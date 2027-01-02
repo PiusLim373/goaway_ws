@@ -1,0 +1,110 @@
+{
+  "_help": "Each guide blinks one element after the other. at: the data-guide name of the element in goaway_ui. nav: true on the steps that only lead to the page; they are skipped when the user is already there. next: true when the step is not a click on that element; the user presses Next. when: tells the LLM when to use it. only_in / skip_in: show or skip the step in these robot modes (damping, lie_down, joint_lock, balance_stand, off, ...) or states: ground, upright, htx, unitree, paused, unpaused.",
+  "guides": [
+    {
+      "id": "stand_up", "title": "Stand the robot up", "when": "how to make the robot stand with the buttons",
+      "steps": [
+        { "at": "nav.dashboard", "nav": true, "text": "Open the Dashboard." },
+        { "at": "robot.pause", "only_in": ["unpaused"], "text": "Navigation has the robot. Pause it first." },
+        { "at": "estop", "only_in": ["off"], "text": "HTX is not driving the motors yet. Press the ESTOP once: it puts HTX in damping." },
+        { "at": "gear.right", "skip_in": ["joint_lock", "balance_stand", "upright"], "text": "Click ▶ to go from SIT to STAND LOCK." },
+        { "at": "modal.confirm", "skip_in": ["joint_lock", "balance_stand", "upright"], "text": "Keep clear of the robot, then confirm. It stands up." }
+      ]
+    },
+    {
+      "id": "walk", "title": "Walk and drive", "when": "how to drive or walk the robot by hand, with the joystick or the keyboard, or change its speed",
+      "steps": [
+        { "at": "nav.dashboard", "nav": true, "text": "Open the Dashboard." },
+        { "at": "robot.pause", "only_in": ["unpaused"], "text": "Navigation has the robot. Pause it first." },
+        { "at": "estop", "only_in": ["off"], "text": "HTX is not driving the motors yet. Press the ESTOP once: it puts HTX in damping." },
+        { "at": "gear.upright", "only_in": ["upright"], "text": "Click ▲ to come down onto four legs." },
+        { "at": "modal.confirm", "only_in": ["upright"], "text": "Confirm." },
+        { "at": "gear.right", "skip_in": ["joint_lock", "balance_stand", "upright"], "text": "Click ▶ to go from SIT to STAND LOCK." },
+        { "at": "modal.confirm", "skip_in": ["joint_lock", "balance_stand", "upright"], "text": "Keep clear of the robot, then confirm. It stands up." },
+        { "at": "gear.right", "skip_in": ["balance_stand"], "text": "Once it stands, click ▶ to go to WALK." },
+        { "at": "modal.confirm", "skip_in": ["balance_stand"], "text": "Confirm." },
+        { "at": "speed", "next": true, "text": "Set the speed here, or with the < and > keys. Start slowly." },
+        { "at": "joystick", "next": true, "text": "Drag to drive, or use the arrow keys, with Shift to turn. Let go to stop." },
+        { "at": "safety", "next": true, "text": "SAFETY stops the robot before obstacles. Turn it off only if it won't move on a ramp or stairs." }
+      ]
+    },
+    {
+      "id": "switch_locomotion", "title": "Switch between Unitree and HTX", "when": "how to change the locomotion, HTX or Unitree, with the buttons",
+      "steps": [
+        { "at": "nav.dashboard", "nav": true, "text": "Open the Dashboard." },
+        { "at": "robot.pause", "only_in": ["unpaused"], "text": "Navigation has the robot. Pause it first." },
+        { "at": "estop", "only_in": ["off"], "text": "HTX is not driving the motors yet. Press the ESTOP once: it puts HTX in damping." },
+        { "at": "gear.upright", "only_in": ["upright"], "text": "Click ▲ to come down onto four legs." },
+        { "at": "modal.confirm", "only_in": ["upright"], "text": "Confirm." },
+        { "at": "gear.left", "only_in": ["balance_stand"], "text": "It can only switch on the ground. Click ◀ to go to STAND LOCK." },
+        { "at": "modal.confirm", "only_in": ["balance_stand"], "text": "Confirm." },
+        { "at": "gear.left", "skip_in": ["ground"], "text": "Once it stands still, click ◀ to go to SIT." },
+        { "at": "modal.confirm", "skip_in": ["ground"], "text": "Confirm. It lies down." },
+        { "at": "loco.switch", "text": "Once it is on the ground, click the switch." },
+        { "at": "modal.confirm", "text": "Confirm. The robot stays down while it changes, for a few seconds." }
+      ]
+    },
+    {
+      "id": "do_trick", "title": "Do a trick", "when": "how to do a flip, a kick or another trick with the buttons",
+      "steps": [
+        { "at": "nav.dashboard", "nav": true, "text": "Open the Dashboard." },
+        { "at": "robot.pause", "only_in": ["unpaused"], "text": "Navigation has the robot. Pause it first." },
+        { "at": "loco.switch", "only_in": ["unitree"], "next": true, "text": "The tricks need HTX. Lie the robot down and switch to HTX here, then open this guide again." },
+        { "at": "estop", "only_in": ["off"], "text": "HTX is not driving the motors yet. Press the ESTOP once: it puts HTX in damping." },
+        { "at": "gear.upright", "only_in": ["upright"], "text": "Click ▲ to come down onto four legs." },
+        { "at": "modal.confirm", "only_in": ["upright"], "text": "Confirm." },
+        { "at": "gear.right", "skip_in": ["joint_lock", "balance_stand", "upright", "unitree"], "text": "Click ▶ to go from SIT to STAND LOCK." },
+        { "at": "modal.confirm", "skip_in": ["joint_lock", "balance_stand", "upright", "unitree"], "text": "Keep clear of the robot, then confirm. It stands up." },
+        { "at": "skills", "skip_in": ["unitree"], "text": "Check that the area around the robot is free, then click a trick. It starts at once. FLIP opens the four directions." }
+      ]
+    },
+    {
+      "id": "recover", "title": "Get up after a fall", "when": "the robot has fallen, is on its side or its back, and the user wants to use the buttons",
+      "steps": [
+        { "at": "nav.dashboard", "nav": true, "text": "Open the Dashboard." },
+        { "at": "robot.pause", "only_in": ["unpaused"], "text": "Navigation has the robot. Pause it first." },
+        { "at": "loco.switch", "only_in": ["unitree"], "next": true, "text": "Recovery needs HTX. With the robot on the ground, switch to HTX here, then open this guide again." },
+        { "at": "estop", "skip_in": ["damping", "unitree"], "text": "Press the ESTOP once, so that HTX is in damping." },
+        { "at": "skill.recovery", "skip_in": ["unitree"], "text": "Keep clear, then click Recovery. It rolls onto its belly and stays down." },
+        { "at": "gear.right", "skip_in": ["unitree"], "text": "Once it lies still on its belly, click ▶ to stand up." },
+        { "at": "modal.confirm", "skip_in": ["unitree"], "text": "Confirm." }
+      ]
+    },
+    {
+      "id": "pause_unpause", "title": "Pause and unpause", "when": "how to pause or unpause the robot, or take it over from navigation",
+      "steps": [
+        { "at": "footer.pause", "only_in": ["unpaused"], "text": "Click PAUSE to take the robot over from navigation." },
+        { "at": "footer.pause", "skip_in": ["unpaused", "ground", "joint_lock", "upright"], "text": "Keep clear, then click UNPAUSE. Navigation takes over: the robot may start moving at once." },
+        { "at": "footer.pause", "skip_in": ["unpaused", "balance_stand"], "next": true, "text": "The robot is paused. UNPAUSE works only in WALK, so put it in WALK first." }
+      ]
+    },
+    {
+      "id": "htx_not_driving", "title": "Get HTX driving again", "when": "HTX is not driving (mode off), and the user wants to use the buttons",
+      "steps": [
+        { "at": "nav.dashboard", "nav": true, "text": "Open the Dashboard." },
+        { "at": "estop", "only_in": ["off"], "text": "Press the ESTOP once: it puts HTX in damping." },
+        { "at": "gear.right", "only_in": ["off"], "text": "SIT is shown now. Click ▶ to stand up." },
+        { "at": "modal.confirm", "only_in": ["off"], "text": "Keep clear of the robot, then confirm." }
+      ]
+    },
+    {
+      "id": "make_map", "title": "Make a map", "when": "how to make a new map of a place",
+      "steps": [
+        { "at": "nav.mapping", "nav": true, "text": "Open Mapping." },
+        { "at": "map.new", "text": "Click New map." },
+        { "at": "map.name", "next": true, "text": "Give it a name: letters, numbers and _ only." },
+        { "at": "map.start", "text": "Click Start." },
+        { "at": "joystick", "next": true, "text": "In WALK, drive the robot slowly around the whole place, and back to where it started." },
+        { "at": "map.save", "text": "Click Edit & Save. The map is saved and opens in the editor." }
+      ]
+    },
+    {
+      "id": "restart_software", "title": "Restart the robot's software", "when": "where the restarts are: rosbridge, FAST_LIO or goaway_ws",
+      "steps": [
+        { "at": "nav.settings", "nav": true, "text": "Open the settings." },
+        { "at": "settings.system", "text": "Choose what to restart. rosbridge: live data only. FAST_LIO: while the robot is still. goaway_ws: everything, with the robot lying down." },
+        { "at": "modal.confirm", "text": "Read what it does, then confirm." }
+      ]
+    }
+  ]
+}

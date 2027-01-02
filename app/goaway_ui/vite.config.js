@@ -4,8 +4,8 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
-  // Two entries: navplan_tester is a standalone page with its own root (footer link
-  // 🧭 Navplan), served at /navplan_tester by ui_backend's express.static `extensions`.
+  // Two entries: navplan_tester is a standalone page with its own root (not linked
+  // since the C2 sends the routes), served at /navplan_tester by ui_backend's express.static `extensions`.
   build: {
     rollupOptions: {
       input: {

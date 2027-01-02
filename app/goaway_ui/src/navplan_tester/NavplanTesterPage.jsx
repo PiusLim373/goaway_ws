@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTopicActivity } from '../hooks/useTopicActivity'
 import { useRos } from '../hooks/useRos'
-import { Header } from '../components/Header'
-import { Footer } from '../components/Footer'
+import { Header } from '../components/shell/Header'
+import { Footer } from '../components/shell/Footer'
 import { C2MapCanvas } from '../components/widgets/C2MapCanvas'
 import { ZoomControls } from '../components/ui/C2MapControls'
 import { ResizeHandle } from '../components/ui/ResizeHandle'
@@ -220,15 +220,12 @@ export function NavplanTesterPage() {
   // Same rule as App.jsx: no battery reading at all beats a stale one.
   const battery = statusLive ? status?.battery_percentage : undefined
 
-  // Same key and effect as App.jsx, so this page follows the dashboard's theme and the
-  // header's toggle changes both. Without it the page ignored the theme entirely.
-  const [theme, setTheme] = useState(() => {
-    try { return localStorage.getItem('theme') || 'dark' } catch { return 'dark' }
-  })
+  // The dashboard's theme (its Settings page)
   useEffect(() => {
-    document.documentElement.className = theme === 'light' ? 'light' : ''
-    try { localStorage.setItem('theme', theme) } catch { /* private window: theme just won't stick */ }
-  }, [theme])
+    let light = false
+    try { light = localStorage.getItem('theme') === 'light' } catch { /* private window: dark */ }
+    document.documentElement.className = light ? 'light' : ''
+  }, [])
 
   const navState = status?.navigation_state ?? ''
   const locStatus = status?.localization_status ?? ''
@@ -797,8 +794,6 @@ export function NavplanTesterPage() {
       <Header
         connected={connected}
         battery={battery}
-        theme={theme}
-        onThemeToggle={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
       />
 
       <div ref={pageRef} style={{ flex: 1, minHeight: 0, display: 'flex', overflow: 'hidden' }}>
@@ -1047,12 +1042,8 @@ export function NavplanTesterPage() {
         )}
       />
 
-      {/* The dashboard's own footer, for its e-stop. Its page tabs drive App.jsx's in-memory
-          routing, which does not exist here, so they load the dashboard app on that page. */}
-      <Footer
-        page="navplan"
-        onNavigate={(p) => window.location.assign(p === 'dashboard' ? '/' : `/?page=${p}`)}
-      />
+      {/* The dashboard's own footer, for its e-stop */}
+      <Footer />
     </div>
   )
 }

@@ -1,3 +1,6 @@
+import { ABOVE_FOOTER } from '../../lib/layout'
+import { WarnIcon } from './Icons'
+
 const TRANSITION_MESSAGES = {
   '1→2': { title: 'Robot will stand up', body: 'Ensure clear area around the robot. All personnel should stand back.' },
   '2→3': { title: 'Entering locomotion mode', body: 'Keep personnel clear of movement path. Robot will begin walking.' },
@@ -25,8 +28,8 @@ export function WarningModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center"
-      style={{ background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)' }}
+      className="fixed z-50 flex items-center justify-center"
+      style={{ ...ABOVE_FOOTER, background: 'rgba(0,0,0,0.75)', backdropFilter: 'blur(4px)' }}
       role="dialog"
       aria-modal="true"
     >
@@ -39,7 +42,7 @@ export function WarningModal({
       >
         {/* Header */}
         <div className="flex items-center gap-2">
-          <span style={{ color: '#EF4444', fontSize: 18 }}>⚠</span>
+          <WarnIcon size={18} style={{ color: '#EF4444' }} />
           <span
             style={{
               fontFamily: 'var(--font-mono)',
@@ -91,6 +94,7 @@ export function WarningModal({
               border: 'none',
               cursor: 'pointer',
             }}
+            data-guide="modal.confirm"
             onClick={onConfirm}
           >
             Confirm ▶

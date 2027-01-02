@@ -33,6 +33,7 @@ app/
 ├── goaway_ws/                   # Runtime deploy config for the core ROS2 container: compose, entrypoint, custom.env, supervisor conf, reboot manager
 ├── va_mock/                     # Stand-in for the video analytics container (compose)
 ├── goaway_ui/                   # React + Vite web UI + Express backend (docker container)
+├── goaway_llm/                  # The dashboard chat's instructions, guides and allowed skills
 └── goaway_lichtblick/           # Lichtblick mcap/rosbag viewer container config (Caddyfile, layouts)
 devops/
 ├── goway_ws.Dockerfile          # Build/runtime image for the core ROS2 workspace
@@ -127,8 +128,18 @@ rsync -avz --delete $GOAWAY_WS_PATH/install/ htxgrrt@192.168.123.161:/home/htxgr
 
 ```bash
 cd $GOAWAY_WS_PATH/app/goaway_ui
-rsync -avz --delete dist ui_backend.js htxgrrt@192.168.123.161:/home/htxgrrt/.htxgrrt/app/goaway_ui/
+rsync -avz --delete dist server ui_backend.js htxgrrt@192.168.123.161:/home/htxgrrt/.htxgrrt/app/goaway_ui/
+rsync -avz --delete ../goaway_llm htxgrrt@192.168.123.161:/home/htxgrrt/.htxgrrt/app/
 ```
+
+**Chat (from 2027-01-02)** — `ui_backend.js` now needs the `server/` folder, so the first time also copy `goaway_ui-compose.yaml` and recreate the container. With the old compose file the web server doesn't start:
+
+```bash
+scp goaway_ui-compose.yaml htxgrrt@192.168.123.161:/home/htxgrrt/.htxgrrt/app/goaway_ui/
+ssh htxgrrt@192.168.123.161 'sudo supervisorctl restart quadruped:goaway_ui'
+```
+
+The chat's LLM answers at the robot's own `127.0.0.1:11434`, through an SSH tunnel kept open on the PC that reaches the LLM: `ssh -N -R 127.0.0.1:11434:127.0.0.1:11434 htxgrrt@192.168.123.161`. Without it only the chat is off.
 
 **goaway_lichtblick** — after changing the Caddyfile or layouts:
 

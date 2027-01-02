@@ -22,7 +22,7 @@ export function MappingPage({ heldKeys, status, statusActive, isPaused }) {
   const [cardPct, setCardPct] = useState(null)
 
   return (
-    <div ref={mainRef} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
+    <div ref={mainRef} style={{ flex: 1, minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'row', overflow: 'hidden' }}>
       <div style={{ width: `${lichtblickPct * 100}%`, flexShrink: 0, overflow: 'hidden' }}>
         <iframe
           src={MAPPING_URL}

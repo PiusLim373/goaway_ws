@@ -26,10 +26,11 @@ const labelStyle = (lit) => ({
 // A skill button with its clip (a muted loop, recorded in MuJoCo) above the label.
 // The whole card is the button, so it's an easy target on a touch screen.
 // Same colours as the old skill buttons; running = the skill currently being performed.
-export function SkillCard({ label, clip, enabled, running, title, onClick }) {
+export function SkillCard({ label, clip, enabled, running, title, guide, onClick }) {
   const lit = enabled || running
   return (
     <button
+      data-guide={guide}
       onClick={onClick}
       disabled={!enabled}
       title={title}
