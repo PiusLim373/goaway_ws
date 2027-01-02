@@ -97,8 +97,11 @@ def _run(cmd, timeout=30.0, stdin=None):
 
 
 def _sudo(args, timeout=180.0):
-    """sudo -S -k: always authenticates with the password, never a cached credential."""
-    return _run(['sudo', '-S', '-k', *args], timeout=timeout, stdin=SUDO_PASSWORD + '\n')
+    """sudo -S -k: always authenticates with the password, never a cached credential.
+
+    -p '': no prompt, it would end up in the output.
+    """
+    return _run(['sudo', '-S', '-k', '-p', '', *args], timeout=timeout, stdin=SUDO_PASSWORD + '\n')
 
 
 def _container_started():

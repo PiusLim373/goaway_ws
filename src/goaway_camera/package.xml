@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>goaway_camera</name>
+  <version>0.0.0</version>
+  <description>The front camera of the Go2 as CompressedImage and as a live picture for the C2</description>
+  <maintainer email="piuslim373@gmail.com">piuslim373</maintainer>
+  <license>TODO: License declaration</license>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>sensor_msgs</exec_depend>
+  <exec_depend>unitree_go</exec_depend>
+  <exec_depend>python3-opencv</exec_depend>
+  <!-- PyAV (pip av) is in the goaway image -->
+
+  <test_depend>ament_copyright</test_depend>
+  <test_depend>ament_flake8</test_depend>
+  <test_depend>ament_pep257</test_depend>
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>

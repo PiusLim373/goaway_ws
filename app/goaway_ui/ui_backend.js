@@ -63,6 +63,25 @@ app.post('/api/system/reboot/:target', (req, res) => {
   proxyToRebootManager(res, `/reboot/${target}`, { method: 'POST' })
 })
 
+// Live camera pictures for the C2: from the camera node, which binds loopback only and works only
+// while someone asks. The first picture can take over 2 s.
+const CAMERA_URL = process.env.GOAWAY_CAMERA_URL || 'http://127.0.0.1:8091'
+
+app.get('/camera/:file', async (req, res) => {
+  const { file } = req.params
+  if (!/^[A-Za-z0-9_]{1,64}\.jpg$/.test(file)) return res.status(404).json({ error: 'no such camera' })
+  try {
+    const upstream = await fetch(`${CAMERA_URL}/${file}`, { signal: AbortSignal.timeout(3000) })
+    const body = Buffer.from(await upstream.arrayBuffer())
+    res.status(upstream.status)
+      .set({ 'Content-Type': upstream.headers.get('content-type'), 'Cache-Control': 'no-store' })
+      .send(body)
+  } catch {
+    // Not logged: the C2 asks again every second
+    res.status(503).json({ error: 'the camera node is not running' })
+  }
+})
+
 // ---------------------------------------------------------------------------
 // 2D maps, /api/maps2d (the C2 reads the same routes and store). Keyed by map_id (a uuid);
 // the display name lives in the yaml, and names may repeat. Same layout as

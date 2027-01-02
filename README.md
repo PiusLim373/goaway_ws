@@ -19,6 +19,7 @@ src/
 │   ├── localization_manager/    # Gatekeeper for nav2 map loading and AMCL relocalization
 │   ├── navplan_processor/       # Validates operator navigation plans
 │   └── navigation2/             # nav2 (submodule, htxgrrt branch)
+├── goaway_camera/               # The Go2's front camera as CompressedImage, and live pictures for the C2
 ├── htxgrrt_robot_agent/         # The link to C2, and the mission executor (mission_core/ is a copy from htxgrrt_c2)
 ├── robot_payload/               # What the robot carries: one package per payload
 │   └── va_manager/              # Asks the video analytics container over HTTP while a mission has it on
@@ -148,11 +149,28 @@ ssh htxgrrt@192.168.123.161 'sudo supervisorctl restart quadruped:goaway_reboot_
 ssh htxgrrt@192.168.123.161 mkdir -p /home/htxgrrt/.htxgrrt/missions
 ```
 
-**Stand-in video analytics** — until the real container exists, a page with Intrusion and Fire buttons on port 8090. It runs on its own, next to `goaway_run`; `VA_URL` in `bootup.env` says where the robot looks for it:
+**Front camera (from 2026-12-29)** — `goaway_camera` starts with `goaway_run` and needs goaway_image 0.1.4 or newer (PyAV), so update the image first. It publishes `/front_cam/compressed` (720p, up to 10 fps) and serves the C2's live view through goaway_ui's backend, only while someone watches. Set in the robot's `bootup.env`, then recreate `goaway_run`:
+
+```bash
+C2_CAMERAS=front=/front_cam/compressed
+CAMERA_FPS=10
+CAMERA_JPEG_QUALITY=50
+```
+
+**Stand-in video analytics** — until the real container exists, a page with Intrusion and Fire buttons on port 8090. It runs in its own container under supervisor, next to `goaway_run`; `VA_URL` in `bootup.env` says where the robot looks for it. It doesn't start on bootup, because it keeps the front camera streaming and its page has no login:
 
 ```bash
 # inside robot PC
-docker compose -f ~/.htxgrrt/app/va_mock/va_mock-compose.yaml up -d
+sudo supervisorctl start quadruped:va_mock
+sudo supervisorctl stop quadruped:va_mock
+```
+
+To add it to a robot that is already set up, copy `app/va_mock/` and `goaway_supervisor.conf` over, then load the new config. **Lie the robot down first**: the group changed, so `update` restarts all of it, `goaway_run` included:
+
+```bash
+scp -r $GOAWAY_WS_PATH/app/va_mock htxgrrt@192.168.123.161:/home/htxgrrt/.htxgrrt/app/
+scp $GOAWAY_WS_PATH/app/goaway_ws/goaway_supervisor.conf htxgrrt@192.168.123.161:/home/htxgrrt/.htxgrrt/app/goaway_ws/
+ssh -t htxgrrt@192.168.123.161 'sudo supervisorctl update'
 ```
 
 **New image version** — pull it on the robot, then copy over the compose files that reference the new tag:
@@ -212,7 +230,7 @@ With the folder structure and supervisor config in place, the software binaries 
 
 ## Launching
 
-With supervisor set up, the system starts itself on bootup. All 4 programs run under the `quadruped` supervisor group: `goaway_ws`, `goaway_ui`, `goaway_lichtblick` and `goaway_reboot_manager`.
+With supervisor set up, the system starts itself on bootup. 4 programs start under the `quadruped` supervisor group: `goaway_ws`, `goaway_ui`, `goaway_lichtblick` and `goaway_reboot_manager`. A fifth, `va_mock` (stand-in video analytics), is only started by hand.
 
 - Web UI: [http://192.168.123.161:3001](http://192.168.123.161:3001)
 
@@ -222,4 +240,5 @@ Useful commands:
 sudo supervisorctl status                     # check status of all tasks
 sudo supervisorctl stop quadruped:goaway_ws   # stop the main ros2 container
 sudo supervisorctl start quadruped:goaway_ui  # start the webapp
+sudo supervisorctl start quadruped:va_mock    # start the stand-in video analytics (testing only)
 ```

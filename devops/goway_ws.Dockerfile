@@ -49,7 +49,7 @@ RUN apt-get update && \
     getcap -r /usr /opt 2>/dev/null | cut -d' ' -f1 | sort -u | xargs -r -n1 setcap -r
 
 # For c2 mqtt communications
-RUN pip3 install --no-cache-dir --break-system-packages paho-mqtt==2.1.0
+RUN pip3 install --no-cache-dir --break-system-packages paho-mqtt==2.1.0 av==19.1.0
 
 # Setup ROS environment
 SHELL ["/bin/bash", "-c"]

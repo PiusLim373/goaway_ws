@@ -32,6 +32,12 @@ def generate_launch_description():
         'c2_bypass', default_value=EnvironmentVariable('C2_BYPASS', default_value='0'))
     c2_cameras_arg = DeclareLaunchArgument(
         'c2_cameras', default_value=EnvironmentVariable('C2_CAMERAS', default_value=''))
+    # goaway_camera, bootup.env: turn these down for a slow link
+    camera_fps_arg = DeclareLaunchArgument(
+        'camera_fps', default_value=EnvironmentVariable('CAMERA_FPS', default_value='10'))
+    camera_quality_arg = DeclareLaunchArgument(
+        'camera_jpeg_quality',
+        default_value=EnvironmentVariable('CAMERA_JPEG_QUALITY', default_value='50'))
     # Missions: which skills need more than the robot itself (va, sound), where they are kept, and
     # the video analytics container
     robot_skills_arg = DeclareLaunchArgument(
@@ -197,6 +203,20 @@ def generate_launch_description():
         respawn_delay=2.0,
         output='screen')
 
+    # The Go2's front camera: /frontvideostream -> /front_cam/compressed, and pictures for the C2's
+    # live view. Idle until someone watches.
+    camera = Node(
+        package='goaway_camera',
+        executable='goaway_camera_node',
+        name='goaway_camera',
+        parameters=[{
+            'fps': ParameterValue(LaunchConfiguration('camera_fps'), value_type=float),
+            'jpeg_quality': ParameterValue(
+                LaunchConfiguration('camera_jpeg_quality'), value_type=int)}],
+        respawn=True,
+        respawn_delay=2.0,
+        output='screen')
+
     # Mapping sessions (slam_toolbox, idle until ~/start_mapping): maps in ~/.htxgrrt/maps
     mapping = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(
@@ -208,10 +228,10 @@ def generate_launch_description():
     return LaunchDescription([
         log_dir, fastlio_mapping, height_map_arg, odom_source_arg, nav2_arg, mapping_arg,
         maps_dir_arg,
-        robot_id_arg, c2_bypass_arg, c2_cameras_arg,
+        robot_id_arg, c2_bypass_arg, c2_cameras_arg, camera_fps_arg, camera_quality_arg,
         robot_skills_arg, missions_dir_arg, va_url_arg,
         rosbridge, robot_state_publisher, quadruped_controller, locomotion, fastlio, odometry,
         height_map, lidar_self_filter, cloud_accumulator, nav2,
         localization_manager, goaway_yasmin, navplan_processor, map_manager, robot_agent,
-        mission_executor, va_manager,
+        mission_executor, va_manager, camera,
         mapping])
